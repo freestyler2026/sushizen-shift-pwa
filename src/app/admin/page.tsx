@@ -1009,7 +1009,7 @@ function AdminPageInner() {
 
       const confirmPath = confirmRole === "MANAGER" ? "/api/shift_change/confirm_manager" : "/api/shift_change/confirm_hq";
 
-      await apiPost(
+      const res = await apiPost<{ ok?: boolean; roster?: { status: string; message: string } | null }>(
         `${confirmPath}${qs({
           req_id: item.id,
           action: targetAction === "APPROVE" ? "APPROVED" : targetAction === "REJECT" ? "REJECTED" : "NEED_INFO",
@@ -1019,7 +1019,12 @@ function AdminPageInner() {
         })}`
       );
 
-      setOpMsg("✅ Done");
+      // What the approval did to the schedule (approved Day Offs are put on
+      // it automatically since 2026-11-30), so nobody has to check by hand.
+      const roster = res?.roster;
+      setOpMsg(roster?.message
+        ? `${roster.status === "manual" || roster.status === "revert_manual" ? "⚠️" : "✅"} Done · Schedule: ${roster.message}`
+        : "✅ Done");
       setSelected(null);
       setSearch("");
       await fetchLatest();

@@ -25,6 +25,16 @@ export type DayOffMonthItem = {
   hq_status: string;
   requested_on: string | null;
   still_rostered: boolean;
+  /** What the schedule did with the approval (app/request_roster.py). */
+  roster_status?: "applied" | "pending" | "manual" | "reverted" | "revert_manual" | null;
+  roster_message?: string;
+};
+
+const ROSTER_LABEL: Record<string, { text: string; cls: string }> = {
+  applied: { text: "on the schedule", cls: "text-sky-300" },
+  pending: { text: "waiting for the draft", cls: "text-zinc-400" },
+  manual: { text: "change in Manual Shift", cls: "text-rose-300" },
+  revert_manual: { text: "check in Manual Shift", cls: "text-rose-300" },
 };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
@@ -123,6 +133,10 @@ export default function DayOffMonth({ city, refreshKey }: { city: string; refres
                     </span>
                     {i.days > 1 && <span className="text-zinc-400"> · {i.days} days</span>}
                     {i.still_rostered && <span className="text-rose-300"> · still rostered</span>}
+                    {i.state === "approved" && i.roster_status && ROSTER_LABEL[i.roster_status] && (
+                      <span className={ROSTER_LABEL[i.roster_status].cls} title={i.roster_message || ""}
+                        data-testid="roster-status"> · {ROSTER_LABEL[i.roster_status].text}</span>
+                    )}
                   </span>
                 ))}
               </span>

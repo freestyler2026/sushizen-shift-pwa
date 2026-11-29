@@ -663,6 +663,26 @@ describe("InboxTab — display and review", () => {
     });
   });
 
+  // Owner, 2026-11-30: approving a Day Off puts it on the schedule; the
+  // reviewer is told what happened, and when Manual Shift still needs a hand.
+  it("says what the approval did to the schedule", async () => {
+    mockFetch.mockReset();
+    serve({
+      // First: the review URL (…/notifications/inbox-1/review) also contains the inbox path.
+      "/review": { ok: true, roster: { status: "manual",
+        message: "Not moved: Already working on Wed 9 Dec. Change it in Manual Shift." } },
+      "/api/request/notifications/inbox": { items: [{ ...inboxItem, notification_type: "day_off", leave_type: null,
+        requested: { day_off_kind: "move", usual_day_off: "2026-12-09" } }] },
+    });
+    await renderPage();
+    fireEvent.click(screen.getByText("Inbox"));
+    await waitFor(() => expect(screen.getByText(/Moves the weekly day off here from 2026-12-09/)).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Review"));
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    const notice = await screen.findByTestId("roster-notice");
+    expect(notice.textContent).toMatch(/Schedule \(Alice Cruz · 2026-05-15\): Not moved: Already working on Wed 9 Dec/);
+  });
+
   it("shows the hours a time change asks for", async () => {
     mockFetch.mockReset();
     serve({ "/api/request/notifications/inbox": { items: [{

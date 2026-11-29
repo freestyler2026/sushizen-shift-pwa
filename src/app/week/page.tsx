@@ -757,7 +757,7 @@ export default function WeekPage() {
       <div className={`${BLUSH_GLASS} p-3 sm:p-4`}>
         <div className="text-sm font-semibold text-white">Recent Approved Changes</div>
         <div className="mt-1 text-xs text-neutral-500 sm:text-sm">
-          Changes synced from manager spreadsheet edits and approved by HQ/Admin.
+          Changes approved by HQ/Admin: spreadsheet edits, and approved day off requests (a moved day off shows on both days).
         </div>
         {!changes.length ? (
           <div className="mt-2 text-xs text-neutral-500">No approved changes for this week.</div>

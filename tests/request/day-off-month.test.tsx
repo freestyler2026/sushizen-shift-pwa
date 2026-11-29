@@ -16,7 +16,7 @@ const NOV = [
   { request_id: "a", staff_name: "Maryson S. Galvez", branch: "TAFT", request_type: "day_off",
     work_date: "2026-11-22", request_span: "2026-11-05 → 2026-11-22 (18 days)", days: 18,
     state: "approved", manager_status: "APPROVED", hq_status: "APPROVED", requested_on: "2026-11-05",
-    still_rostered: true },
+    still_rostered: true, roster_status: "manual", roster_message: "Not moved: no shift. Change it in Manual Shift." },
   { request_id: "b", staff_name: "Victoria Lim", branch: "", request_type: "day_off",
     work_date: "2026-11-22", request_span: "2026-11-22", days: 1,
     state: "pending", manager_status: "APPROVED", hq_status: "PENDING", requested_on: "2026-11-01",
@@ -38,7 +38,8 @@ describe("DayOffMonth", () => {
     const box = screen.getByTestId("day-off-month");
     expect(screen.getByTestId("day-off-month-label").textContent).toBe("November 2026");
     expect(box.textContent).toMatch(/Sun 22/);
-    expect(box.textContent).toMatch(/approved · 18 days · still rostered/);
+    expect(box.textContent).toMatch(/approved · 18 days · still rostered · change in Manual Shift/);
+    expect(screen.getByTestId("roster-status").getAttribute("title")).toMatch(/no shift/);
     expect(box.textContent).toMatch(/Victoria Lim · waiting: HQ/);
     expect(box.textContent).toMatch(/1 approved · 1 waiting/);
     fireEvent.click(screen.getByLabelText("Next month"));

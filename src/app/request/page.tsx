@@ -240,6 +240,9 @@ function InboxTab({
   // starts at 09:00 or 11:00).
   const [approvedTo, setApprovedTo] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
+  // What an answer did to the schedule (app/request_roster.py): shown after
+  // approving so the reviewer knows whether Manual Shift still needs a hand.
+  const [rosterNotice, setRosterNotice] = useState<{ status: string; message: string; who: string } | null>(null);
   const [lastLoaded, setLastLoaded] = useState<Date | null>(null);
   const loadRef = useRef(0);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -348,6 +351,9 @@ function InboxTab({
         try { const j = JSON.parse(text) as { detail?: unknown }; detail = typeof j.detail === "string" ? j.detail : ""; } catch { /* not JSON */ }
         throw new Error(detail || text);
       }
+      const answer = await r.json().catch(() => ({})) as { roster?: { status: string; message: string } | null };
+      setRosterNotice(answer?.roster?.message
+        ? { ...answer.roster, who: item ? `${item.sender_name} · ${item.target_date}` : "" } : null);
       setItems(prev => prev.filter(i => i.id !== id));
       // The tab count and the left-nav badge both come from the badge endpoint,
       // so one event refreshes both. Without it the number the reviewer just
@@ -391,6 +397,18 @@ function InboxTab({
       {error && (
         <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
           <AlertCircle size={14} /> {error}
+        </div>
+      )}
+
+      {rosterNotice && (
+        <div data-testid="roster-notice"
+          className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${rosterNotice.status === "manual" || rosterNotice.status === "revert_manual"
+            ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"}`}>
+          <span className="flex-1">
+            <span className="font-semibold">Schedule{rosterNotice.who ? ` (${rosterNotice.who})` : ""}: </span>
+            {rosterNotice.message}
+          </span>
+          <button type="button" onClick={() => setRosterNotice(null)} className="text-xs opacity-70 hover:opacity-100">Close</button>
         </div>
       )}
 
