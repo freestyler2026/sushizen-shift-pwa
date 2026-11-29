@@ -1139,6 +1139,15 @@ export default function RequestPage() {
 
                 {["paid_leave", "vacation", "absence", "day_off"].includes(requestType) && (
                   <>
+                    {/* Manila: an approved Day Off / Absence is a day without pay;
+                        Paid Leave uses SIL (Yusuke, owner, 2026-11-29). */}
+                    {city === "manila" && (requestType === "day_off" || requestType === "absence") && (
+                      <p className="col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300"
+                        data-testid="unpaid-day-off-note">
+                        A {requestType === "day_off" ? "Day Off" : "planned Absence"} is unpaid: once approved, each day
+                        (beyond your one rest day that week) is deducted from your salary. To be paid, choose Paid Leave (uses your SIL days).
+                      </p>
+                    )}
                     {/* Only paid leave and vacation send a sub-type (and use SIL).
                         A Day Off showed "Annual Leave (uses your 5 SIL days)"
                         and took nothing, which read as if it would. */}

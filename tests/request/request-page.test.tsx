@@ -1038,3 +1038,17 @@ describe("/request page — the first day off is chosen, a long one is confirmed
     expect(submits()[0][1].body.get("work_date")).toBe("2026-12-22");
   });
 });
+
+// Yusuke, owner, 2026-11-29: an approved Day Off / Absence is unpaid in Manila
+// payroll; the form says so before the request is sent.
+describe("/request page — a Day Off says it is unpaid", () => {
+  beforeEach(() => { mockAuth = staffAuth(); serve({}); });
+
+  it("shows the note for Day Off and Absence, not for Paid Leave", async () => {
+    await renderPage();
+    chooseValue("Time Change", "day_off");
+    expect(screen.getByTestId("unpaid-day-off-note").textContent).toMatch(/Day Off is unpaid/);
+    chooseValue("Day Off", "paid_leave");
+    expect(screen.queryByTestId("unpaid-day-off-note")).toBeNull();
+  });
+});
