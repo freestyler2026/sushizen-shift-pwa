@@ -1444,10 +1444,36 @@ describe("AdminDraftPage — editable Staff Roster Check", () => {
     const put = fetchMock.mock.calls.find(([u, o]) => String(u).includes("/api/draft/roster") && (o as RequestInit)?.method === "PUT")!;
     const body = JSON.parse(String((put[1] as RequestInit).body));
     expect(body.entries).toEqual(expect.arrayContaining([
-      { staff_name: "Ana", branch_code: "BB", sort_order: 0, included: false },
-      { staff_name: "Ben", branch_code: "JLT", sort_order: 0, included: true },
+      { staff_name: "Ana", branch_code: "BB", sort_order: 0, included: false, last_day: null },
+      { staff_name: "Ben", branch_code: "JLT", sort_order: 0, included: true, last_day: null },
     ]));
     await screen.findByText(/Saved 2 staff/);
+  });
+
+  // Mahalo, 2026-11-28: Ronidel leaves on 12-19 and Karen on 12-15; deleting
+  // them from the sheet did nothing. A last day goes with the roster, and the
+  // save says which days left the draft.
+  it("sends a last day and says which days left the draft", async () => {
+    const withHr = { ...ROSTER, branches: { BB: [
+      { ...ROSTER.branches.BB[0], last_day: "2026-12-15", hr_last_day: "2026-12-15" },
+      ROSTER.branches.BB[1],
+    ] } };
+    const fetchMock = makeDraftFetch([
+      { match: "/api/draft/roster", body: withHr, method: "GET" },
+      { match: "/api/draft/roster", body: { ok: true, saved: 2, removed: [
+        { staff_name: "Ben", branch_code: "BB", last_day: "2026-12-19", rows_removed: 12 }] }, method: "PUT" },
+    ]);
+    await openRoster(fetchMock);
+    expect(screen.getByText("from HR")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Last day for Ben"), { target: { value: "2026-12-19" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save roster" }));
+    await screen.findByText(/Removed from the draft — Ben \(BB\): 12 day\(s\) after 2026-12-19/);
+    const put = fetchMock.mock.calls.find(([u, o]) => String(u).includes("/api/draft/roster") && (o as RequestInit)?.method === "PUT")!;
+    const body = JSON.parse(String((put[1] as RequestInit).body));
+    expect(body.entries).toEqual([
+      { staff_name: "Ana", branch_code: "BB", sort_order: 0, included: true, last_day: "2026-12-15" },
+      { staff_name: "Ben", branch_code: "BB", sort_order: 1, included: true, last_day: "2026-12-19" },
+    ]);
   });
 
   it("removing someone puts them back in the add list", async () => {

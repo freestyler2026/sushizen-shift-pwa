@@ -1586,7 +1586,10 @@ export default function AdminDraftPage() {
   const xlsxFileInputRef = useRef<HTMLInputElement>(null);
 
   // Staff Roster Check — the month's roster, editable and saved (app/draft_roster.py)
-  type RosterRow = { staff_name: string; days: number; home_branch: string; included: boolean; note: string };
+  // last_day: the last working day; nothing after it is in the draft (Mahalo,
+  // 2026-11-28). hr_last_day: the day HR's separation records give, if any.
+  type RosterRow = { staff_name: string; days: number; home_branch: string; included: boolean; note: string;
+    last_day?: string | null; hr_last_day?: string | null };
   type RosterData = {
     saved: boolean; saved_by?: string; saved_at?: string | null;
     branches: Record<string, RosterRow[]>;
@@ -2039,6 +2042,9 @@ export default function AdminDraftPage() {
     return { ...r, branches: { ...r.branches, [bc]: r.branches[bc].filter((_, j) => j !== i),
       [to]: [...(r.branches[to] || []), moving] } };
   });
+  const rosterLastDay = (bc: string, i: number, day: string) => rosterEdit((r) => ({
+    ...r, branches: { ...r.branches, [bc]: r.branches[bc].map((s, j) => (j === i ? { ...s, last_day: day || null } : s)) },
+  }));
   const rosterRemove = (bc: string, i: number) => rosterEdit((r) => {
     const gone = r.branches[bc][i];
     return { ...r, branches: { ...r.branches, [bc]: r.branches[bc].filter((_, j) => j !== i) },
@@ -2059,13 +2065,17 @@ export default function AdminDraftPage() {
     setRosterMessage("");
     try {
       const entries = prepared.branch_codes.flatMap((bc) =>
-        (roster.branches[bc] || []).map((s, i) => ({ staff_name: s.staff_name, branch_code: bc, sort_order: i, included: s.included })));
-      const res = await apiPut<{ ok: boolean; saved: number }>(`/api/draft/roster`, {
+        (roster.branches[bc] || []).map((s, i) => ({ staff_name: s.staff_name, branch_code: bc, sort_order: i, included: s.included,
+          last_day: s.last_day || null })));
+      const res = await apiPut<{ ok: boolean; saved: number;
+        removed?: { staff_name: string; branch_code: string; last_day: string; rows_removed: number }[] }>(`/api/draft/roster`, {
         city: prepared.city, target_month: prepared.target_month, entries,
       });
       setRoster((r) => (r ? { ...r, saved: true, saved_by: approverName || r.saved_by, saved_at: new Date().toISOString() } : r));
       setRosterDirty(false);
-      setRosterMessage(`Saved ${res.saved} staff.`);
+      const gone = (res.removed || []).map((x) => `${x.staff_name} (${x.branch_code}): ${x.rows_removed} day(s) after ${x.last_day}`);
+      setRosterMessage(`Saved ${res.saved} staff.` + (gone.length
+        ? ` Removed from the draft — ${gone.join("; ")}. Press Open Manila draft spreadsheet to redraw the sheet.` : ""));
       return true;
     } catch (e: any) {
       setRosterMessage(readableError(String(e?.message || e || "Save failed")));
@@ -3768,6 +3778,8 @@ export default function AdminDraftPage() {
                 <p className="text-xs text-neutral-400">
                   Who is in this month&apos;s draft, at which branch, in which order. The order is the row order in the
                   spreadsheet. Untick to leave someone out this month; Confirm Generate saves the roster first.
+                  A <b>Last day</b> leaves the person out after that day: saving removes those days from this month&apos;s
+                  draft (published days stay), and HR&apos;s separation records fill it in when they give one.
                   {city === "dubai" ? " In Dubai staff can still be placed at any branch they worked at last month; here the roster only leaves people out and sets the order." : ""}
                 </p>
                 {rosterLoading ? (
@@ -3800,6 +3812,16 @@ export default function AdminDraftPage() {
                                 {s.note && <span className="ml-1.5 text-[10px] text-neutral-500">{s.note}</span>}
                               </span>
                               <span className="shrink-0 text-xs text-neutral-500">{s.days ? `${s.days}d` : ""}</span>
+                              <label className="flex shrink-0 items-center gap-1 text-[10px] text-neutral-500"
+                                title="Last working day. Nothing after it is in the draft.">
+                                Last day
+                                <input type="date" value={s.last_day || ""} aria-label={`Last day for ${s.staff_name}`}
+                                  onChange={(e) => rosterLastDay(bc, i, e.target.value)}
+                                  className="rounded border border-white/10 bg-white/5 px-1 py-0.5 text-[11px] text-zinc-200 [color-scheme:dark]" />
+                                {s.hr_last_day && s.hr_last_day === s.last_day && (
+                                  <span className="text-amber-300/80">from HR</span>
+                                )}
+                              </label>
                               <button type="button" disabled={i === 0} onClick={() => rosterMove(bc, i, -1)}
                                 aria-label={`Move ${s.staff_name} up`} className="px-1 text-xs text-neutral-400 hover:text-white disabled:opacity-30">↑</button>
                               <button type="button" disabled={i === list.length - 1} onClick={() => rosterMove(bc, i, 1)}
