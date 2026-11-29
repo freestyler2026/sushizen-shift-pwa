@@ -58,7 +58,10 @@ type Props = {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const HOURS = Array.from({ length: 22 }, (_, i) => i + 8); // 8..29
+// From 06: Taft opens with 06:00-07:30 starts from December 2026 (Mahalo,
+// 2026-11-28). A shift that starts before the first column was cut off.
+const FIRST_HOUR = 6;
+const HOURS = Array.from({ length: 30 - FIRST_HOUR }, (_, i) => i + FIRST_HOUR); // 6..29
 
 function fmtHourLabel(h: number): string {
   if (h >= 24) return `${String(h - 24).padStart(2, "0")}+`;
@@ -125,8 +128,11 @@ function computeHeadcount(rows: DraftRow[]): Record<number, number> {
   for (const r of rows) {
     // A Day Off / Absent / leave row is nobody on the floor, whatever hours it holds.
     if (!isWorkCell(r.role, r.start_hour, r.end_hour)) continue;
-    for (let h = Math.max(r.start_hour, 8); h < Math.min(r.end_hour, 30); h++) {
-      if (h in counts) counts[h]++;
+    // The same rule as the bar: an hour counts when the shift covers it from
+    // its start. Stepping from start_hour skipped every half-hour start, so a
+    // 15:30-00:30 shift was never counted at all.
+    for (const h of HOURS) {
+      if (h >= r.start_hour && h < r.end_hour) counts[h]++;
     }
   }
   return counts;
@@ -189,8 +195,9 @@ function firstWeekOfMonth(month: string): string {
   return mondayOf(`${month}-01`);
 }
 
-// Hour options for dropdowns (8..30)
-const HOUR_OPTIONS = Array.from({ length: 23 }, (_, i) => i + 8); // 8..30
+// Hour options for dropdowns: 06:00, 06:30, 07:00, 07:30 for Taft's early
+// starts (Mahalo, 2026-11-28), then every hour from 08 to 30 (06:00 next day).
+const HOUR_OPTIONS = [6, 6.5, 7, 7.5, ...Array.from({ length: 23 }, (_, i) => i + 8)];
 
 function fmtHourOpt(h: number): string {
   const base = h >= 24 ? h - 24 : h;
