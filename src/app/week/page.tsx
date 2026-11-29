@@ -50,7 +50,17 @@ function hourText(h: number) {
   const hh = Number(h || 0);
   const base = hh >= 24 ? hh - 24 : hh;
   const suffix = hh >= 24 ? "(+1)" : "";
-  return `${pad2(base)}${suffix}`;
+  // Half hours as 15:30, not 15.5 (Taft's 15:30-00:30 read "15.5–0.5(+1)").
+  const whole = Math.floor(base);
+  const mins = Math.round((base - whole) * 60);
+  return `${pad2(whole)}${mins ? `:${pad2(mins)}` : ""}${suffix}`;
+}
+
+/** One side of a change: "day off" for a day off, else its hours. */
+function changeSide(j: { role?: string; start_hour?: number; end_hour?: number } | undefined) {
+  const st = Number(j?.start_hour || 0), en = Number(j?.end_hour || 0);
+  if (String(j?.role || "").toUpperCase() === "DAY_OFF" || (st === 0 && en === 0)) return "day off";
+  return rangeText(st, en);
 }
 
 function rangeText(st: number, en: number) {
@@ -776,9 +786,9 @@ export default function WeekPage() {
                   {ev.work_date} • {normalizeBranchName(ev.branch_code)} • {(ev.change_type || "").replaceAll("_", " ")}
                 </div>
                 <div className="mt-1 text-neutral-400/90">
-                  {(ev.before_json?.staff_name || "-")} {rangeText(Number(ev.before_json?.start_hour || 0), Number(ev.before_json?.end_hour || 0))}
+                  {(ev.before_json?.staff_name || "-")} {changeSide(ev.before_json)}
                   {" -> "}
-                  {(ev.after_json?.staff_name || "-")} {rangeText(Number(ev.after_json?.start_hour || 0), Number(ev.after_json?.end_hour || 0))}
+                  {(ev.after_json?.staff_name || "-")} {changeSide(ev.after_json)}
                 </div>
                 {ev.after_json?.note ? <div className="mt-1 text-neutral-500">note: {ev.after_json.note}</div> : null}
               </div>

@@ -594,6 +594,8 @@ describe("WeekPage — approved day off changes first", () => {
     render(<WeekPage />);
     const first = await screen.findByText(/DAY OFF APPROVED/);
     expect(first.textContent).toMatch(/2026-05-14/);
+    // Half hours read 15:30, and a day off reads "day off" (not 15.5 / 00–00).
+    expect(screen.getByText(/Ronnalyn V\. Delos Angeles 15:30–00:30\(\+1\) -> Ronnalyn V\. Delos Angeles day off/)).toBeInTheDocument();
     expect(screen.getByText(/note: Day off \(approved request\)/)).toBeInTheDocument();
   });
 });
