@@ -12,6 +12,10 @@ export type RequestedChange = {
   with_staff?: string;
   my_to?: string;
   their_to?: string;
+  /** Day Off: 'move' = the weekly day off moved here; 'extra' = an added, unpaid day. */
+  day_off_kind?: string;
+  /** For 'move': the usual day off that week, which becomes a working day. */
+  usual_day_off?: string;
 } | null | undefined;
 
 export function requestedChangeText(type: string | null | undefined, c: RequestedChange): string {
@@ -24,6 +28,14 @@ export function requestedChangeText(type: string | null | undefined, c: Requeste
   }
   if (t === "swap" && (c.with_staff || c.my_to || c.their_to)) {
     return `With ${v(c.with_staff)} · mine → ${v(c.my_to)} · theirs → ${v(c.their_to)}`;
+  }
+  // Which kind of Day Off it is (2026-11-29): the approver must know whether
+  // to move the weekly day off on the roster or to approve an unpaid day.
+  if (t === "day_off" && c.day_off_kind === "move") {
+    return `Moves the weekly day off here from ${v(c.usual_day_off)} — set ${v(c.usual_day_off)} as a working day`;
+  }
+  if (t === "day_off" && c.day_off_kind === "extra") {
+    return "Extra day off on top of the weekly day off — unpaid";
   }
   return "";
 }

@@ -35,3 +35,19 @@ describe("changeFromPayload", () => {
     expect(changeFromPayload({ from: "9-16", to: "12-00" })).toEqual({ from: "9-16", to: "12-00" });
   });
 });
+
+// 2026-11-29: the approver sees whether a Day Off moves the weekly day off
+// (and which day to put back to work) or adds an unpaid day.
+describe("requestedChangeText — Day Off kind", () => {
+  it("names the move and the day that becomes a working day", () => {
+    expect(requestedChangeText("day_off", { day_off_kind: "move", usual_day_off: "2026-12-09" }))
+      .toBe("Moves the weekly day off here from 2026-12-09 — set 2026-12-09 as a working day");
+  });
+  it("calls an extra day unpaid", () => {
+    expect(requestedChangeText("day_off", { day_off_kind: "extra" }))
+      .toBe("Extra day off on top of the weekly day off — unpaid");
+  });
+  it("says nothing for an old request without a kind", () => {
+    expect(requestedChangeText("day_off", {})).toBe("");
+  });
+});

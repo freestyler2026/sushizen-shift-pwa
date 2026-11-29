@@ -961,7 +961,8 @@ describe("/request page — one request, one call", () => {
   it("sends a day off once, carrying the days and the category", async () => {
     await renderPage();
     chooseValue("Time Change", "day_off");
-    fireEvent.change(screen.getByTestId("date-picker"), { target: { value: "2026-12-22" } });
+    fireEvent.change(screen.getAllByTestId("date-picker")[0], { target: { value: "2026-12-22" } });
+    fireEvent.click(screen.getByLabelText(/An extra day off/));
     fireEvent.change(screen.getByPlaceholderText(/At least 5 characters/i), {
       target: { value: "Family matter I need to attend to" },
     });
@@ -999,6 +1000,7 @@ describe("/request page — the first day off is chosen, a long one is confirmed
 
   const fill = (days: string) => {
     chooseValue("Time Change", "day_off");
+    fireEvent.click(screen.getByLabelText(/An extra day off/));
     fireEvent.change(screen.getByPlaceholderText(/At least 5 characters/i), {
       target: { value: "Visiting my grandmother" },
     });
@@ -1047,8 +1049,48 @@ describe("/request page — a Day Off says it is unpaid", () => {
   it("shows the note for Day Off and Absence, not for Paid Leave", async () => {
     await renderPage();
     chooseValue("Time Change", "day_off");
+    expect(screen.queryByTestId("unpaid-day-off-note")).toBeNull();          // not until it is an extra day
+    fireEvent.click(screen.getByLabelText(/An extra day off/));
     expect(screen.getByTestId("unpaid-day-off-note").textContent).toMatch(/Day Off is unpaid/);
     chooseValue("Day Off", "paid_leave");
     expect(screen.queryByTestId("unpaid-day-off-note")).toBeNull();
+  });
+});
+
+
+// Mahalo, 2026-11-29: the form did not say whether a Day Off moves the weekly
+// day off (paid) or adds one (unpaid), so staff could not be held to either.
+describe("/request page — a Day Off says whether it moves the weekly day off", () => {
+  beforeEach(() => {
+    mockAuth = staffAuth();
+    serve({ "/api/shift_change/submit": { request_id: "leave-2" } });
+  });
+  const submits = () => mockFetch.mock.calls.filter((c: unknown[]) => String(c[0]).includes("/api/shift_change/submit"));
+
+  async function start() {
+    await renderPage();
+    chooseValue("Time Change", "day_off");
+    fireEvent.change(screen.getAllByTestId("date-picker")[0], { target: { value: "2026-12-10" } });
+    fireEvent.change(screen.getByPlaceholderText(/At least 5 characters/i), { target: { value: "Family lunch on Thursday" } });
+  }
+
+  it("will not send until the kind is chosen", async () => {
+    await start();
+    fireEvent.click(screen.getByText("Submit Request"));
+    await screen.findByText(/Choose whether you are moving your weekly day off/);
+    expect(submits()).toHaveLength(0);
+  });
+
+  it("a move sends the usual day off, and is not called unpaid", async () => {
+    await start();
+    fireEvent.click(screen.getByLabelText(/Move my weekly day off/));
+    expect(screen.queryByTestId("unpaid-day-off-note")).toBeNull();
+    fireEvent.click(screen.getByText("Submit Request"));
+    await screen.findByText(/Choose your usual day off that week/);
+    fireEvent.change(screen.getAllByTestId("date-picker")[1], { target: { value: "2026-12-09" } });
+    fireEvent.click(screen.getByText("Submit Request"));
+    await waitFor(() => expect(submits()).toHaveLength(1));
+    const payload = JSON.parse(String(submits()[0][1].body.get("payload_json")));
+    expect(payload).toMatchObject({ day_off_kind: "move", usual_day_off: "2026-12-09" });
   });
 });

@@ -783,6 +783,11 @@ export default function RequestPage() {
   const [myTo, setMyTo] = useState("9-16");
   const [theirTo, setTheirTo] = useState("18-25");
   const [leaveDays, setLeaveDays] = useState("1");
+  // Manila Day Off: moving the weekly day off, or an extra (unpaid) day. The
+  // form did not ask, and an extra day is unpaid while a moved one is not
+  // (Mahalo, owner, 2026-11-29).
+  const [dayOffKind, setDayOffKind] = useState<"" | "move" | "extra">("");
+  const [usualDayOff, setUsualDayOff] = useState("");
   const [leaveSubType, setLeaveSubType] = useState("annual_leave");
   const [otHours, setOtHours] = useState("2");
 
@@ -893,6 +898,11 @@ export default function RequestPage() {
       if (requestType === "swap" && !withStaff.trim()) throw new Error("Counterparty staff name is required.");
       if (requestType === "swap" && (!myTo.trim() || !theirTo.trim())) throw new Error("Both swap time fields are required.");
       if (requestType === "time_change" && !to.trim()) throw new Error("Requested time is required.");
+      if (city === "manila" && requestType === "day_off") {
+        if (!dayOffKind) throw new Error("Choose whether you are moving your weekly day off or asking for an extra day off.");
+        if (dayOffKind === "move" && !usualDayOff) throw new Error("Choose your usual day off that week.");
+        if (dayOffKind === "move" && dayCount(leaveDays) > 1) throw new Error("Moving your weekly day off is one day. Ask for any other day as an extra day off.");
+      }
       if (medicalDoc && !medicalDocumentFile) throw new Error("Please attach your medical document file.");
       if (requestType === "overtime_request" && (parseFloat(otHours) || 0) <= 0) throw new Error("Overtime hours must be greater than 0.");
       if (["paid_leave", "vacation", "absence", "day_off"].includes(requestType) && (parseFloat(leaveDays) || 0) <= 0) throw new Error("Leave days must be greater than 0.");
@@ -917,6 +927,10 @@ export default function RequestPage() {
       if (requestType === "time_change") payload = { from, to };
       else if (requestType === "swap") payload = { with_staff: withStaff, my_to: myTo, their_to: theirTo };
       payload.reason_category = reasonCategory;
+      if (city === "manila" && requestType === "day_off" && dayOffKind) {
+        payload.day_off_kind = dayOffKind;
+        if (dayOffKind === "move") payload.usual_day_off = usualDayOff;
+      }
 
       const form = new FormData();
       form.set("city", city);
@@ -1141,7 +1155,28 @@ export default function RequestPage() {
                   <>
                     {/* Manila: an approved Day Off / Absence is a day without pay;
                         Paid Leave uses SIL (Yusuke, owner, 2026-11-29). */}
-                    {city === "manila" && (requestType === "day_off" || requestType === "absence") && (
+                    {city === "manila" && requestType === "day_off" && (
+                      <div className="col-span-2 space-y-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3" data-testid="day-off-kind">
+                        <p className="text-xs font-semibold text-zinc-200">What is this day off?</p>
+                        <label className="flex items-start gap-2 text-sm text-zinc-200">
+                          <input type="radio" name="day_off_kind" checked={dayOffKind === "move"} onChange={() => setDayOffKind("move")}
+                            className="mt-1 accent-violet-500" />
+                          <span>Move my weekly day off to this day <span className="text-xs text-zinc-500">(paid as your rest day; your usual day off becomes a working day)</span></span>
+                        </label>
+                        {dayOffKind === "move" && (
+                          <div className="ml-6 max-w-xs">
+                            <p className="mb-1 text-xs text-zinc-400">My usual day off that week</p>
+                            <DatePicker value={usualDayOff} onChange={setUsualDayOff} placeholder="Choose your usual day off" />
+                          </div>
+                        )}
+                        <label className="flex items-start gap-2 text-sm text-zinc-200">
+                          <input type="radio" name="day_off_kind" checked={dayOffKind === "extra"} onChange={() => setDayOffKind("extra")}
+                            className="mt-1 accent-violet-500" />
+                          <span>An extra day off, on top of my weekly day off <span className="text-xs text-zinc-500">(unpaid)</span></span>
+                        </label>
+                      </div>
+                    )}
+                    {city === "manila" && ((requestType === "day_off" && dayOffKind === "extra") || requestType === "absence") && (
                       <p className="col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300"
                         data-testid="unpaid-day-off-note">
                         A {requestType === "day_off" ? "Day Off" : "planned Absence"} is unpaid: once approved, each day
