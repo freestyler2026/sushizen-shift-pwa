@@ -564,3 +564,36 @@ describe("WeekPage — a day off that was granted", () => {
     expect(screen.getByText("Junior Cook")).toBeInTheDocument();
   });
 });
+
+// Owner, 2026-11-30: changes made by approved day off requests are asked for on
+// their own and listed first, so a week's many sheet edits cannot hide them.
+describe("WeekPage — approved day off changes first", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuth).mockReturnValue(BASE_AUTH);
+    vi.mocked(canAccessWeekPage).mockReturnValue(true);
+  });
+  afterEach(() => cleanup());
+
+  it("lists the request changes above the sheet edits", async () => {
+    const sheet = Array.from({ length: 40 }, (_, i) => ({
+      id: `s${i}`, work_date: "2026-05-12", branch_code: "TAFT", change_type: "SHIFT_EDIT", source: "SHEET_SYNC",
+      before_json: { staff_name: "Someone", start_hour: 9, end_hour: 18 },
+      after_json: { staff_name: "Someone", start_hour: 10, end_hour: 19 } }));
+    const req = { id: "r1", work_date: "2026-05-14", branch_code: "TAFT", change_type: "DAY_OFF_APPROVED", source: "REQUEST",
+      before_json: { staff_name: "Ronnalyn V. Delos Angeles", start_hour: 15.5, end_hour: 24.5 },
+      after_json: { staff_name: "Ronnalyn V. Delos Angeles", start_hour: 0, end_hour: 0, note: "Day off (approved request)" } };
+    mockApiGet.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/max_date")) return MAX_DATE;
+      if (u.includes("/changes") && u.includes("source=REQUEST")) return { ok: true, items: [req] };
+      if (u.includes("/changes")) return { ok: true, items: sheet };
+      if (u.includes("/week")) return EMPTY_WEEK;
+      return {};
+    });
+    render(<WeekPage />);
+    const first = await screen.findByText(/DAY OFF APPROVED/);
+    expect(first.textContent).toMatch(/2026-05-14/);
+    expect(screen.getByText(/note: Day off \(approved request\)/)).toBeInTheDocument();
+  });
+});

@@ -482,7 +482,14 @@ export default function WeekPage() {
           limit: 80,
         })}`
       );
-      setChanges(Array.isArray(ch?.items) ? ch.items : []);
+      // Approved day off changes first, asked for on their own: a week with
+      // many sheet edits filled the 80 and pushed them off (2026-11-30).
+      const fromRequests = await apiGet<{ ok: boolean; items: ShiftChangeEvent[] }>(
+        `/api/shifts/changes${qs({ city, date_from: startDate, date_to: addDays(startDate, 6), limit: 80, source: "REQUEST" })}`
+      ).catch(() => ({ ok: false, items: [] as ShiftChangeEvent[] }));
+      const req = Array.isArray(fromRequests?.items) ? fromRequests.items : [];
+      const rest = (Array.isArray(ch?.items) ? ch.items : []).filter((e) => !req.some((r) => r.id === e.id));
+      setChanges([...req, ...rest]);
     } catch (e: any) {
       setError(e?.message || String(e));
       setData(null);
