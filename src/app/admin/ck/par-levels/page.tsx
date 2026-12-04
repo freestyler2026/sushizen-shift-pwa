@@ -85,6 +85,10 @@ interface OrderLine {
   // Picked from the catalogue rather than derived from a par level. Marked so
   // the row can say where it came from — it has no par − stock to show.
   added?: boolean;
+  // Rounded up to the row's order step: what par − stock actually came to and
+  // the step, so 11 BOX can be checked against 10.5 short.
+  shortRaw?: number | null;
+  step?: number | null;
 }
 
 // One row of the ordering catalogue, for the picker in the create-orders modal.
@@ -116,7 +120,16 @@ interface ImportResult {
   upserted_with_par: number;
   inserted: number;
   updated: number;
+  /** Rows that had been deleted and are back on the list. */
+  reactivated?: string[];
   errors: string[];
+}
+
+/** On the latest CK count but on neither par list, offered when adding. */
+interface UnlistedCountItem {
+  item_name: string;
+  unit: string;
+  category: string;
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -151,6 +164,8 @@ export default function CkParLevelsPage() {
   const [tab, setTab] = useState<"ck_produced" | "supplier">("ck_produced");
   const [rows, setRows] = useState<ParLevelRow[]>([]);
   const [stockDate, setStockDate] = useState<string | null>(null);
+  const [unlisted, setUnlisted] = useState<UnlistedCountItem[]>([]);
+  const [addNotice, setAddNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -217,7 +232,8 @@ export default function CkParLevelsPage() {
 
   // add item modal
   const [showAddModal, setShowAddModal] = useState(false);
-  const [addForm, setAddForm] = useState({ item_name: "", unit: "", par_level: "", category: "", supplier: "", notes: "" });
+  const EMPTY_ADD = { item_name: "", unit: "", par_level: "", order_step: "", category: "", supplier: "", notes: "" };
+  const [addForm, setAddForm] = useState(EMPTY_ADD);
   const [addingItem, setAddingItem] = useState(false);
 
   // export template
@@ -289,6 +305,7 @@ export default function CkParLevelsPage() {
       if (!res.ok) throw new Error(data.detail || "Failed to load");
       setRows(data.rows || []);
       setStockDate(data.stock_date || null);
+      setUnlisted(Array.isArray(data.unlisted_count_items) ? data.unlisted_count_items : []);
     } catch (e: any) {
       setError(e.message || "Error loading par levels");
     } finally {
@@ -377,6 +394,11 @@ export default function CkParLevelsPage() {
         alert("Please enter a valid non-negative number for Par Level.");
         return;
       }
+      const step = addForm.order_step.trim() === "" ? null : parseFloat(addForm.order_step);
+      if (addForm.order_step.trim() !== "" && (isNaN(step as number) || (step as number) < 0)) {
+        alert("Order Step must be a number, or blank for no rounding.");
+        return;
+      }
       const res = await fetch(`/api/admin/ck/par-levels/add`, {
         method: "POST",
         headers: { ...getAuthHeaders(getAuth()), "Content-Type": "application/json" },
@@ -389,12 +411,23 @@ export default function CkParLevelsPage() {
           category: addForm.category.trim() || null,
           supplier: addForm.supplier.trim() || null,
           notes: addForm.notes.trim() || null,
+          ...(step != null ? { order_step: step } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Add failed");
       setShowAddModal(false);
-      setAddForm({ item_name: "", unit: "", par_level: "", category: "", supplier: "", notes: "" });
+      setAddForm(EMPTY_ADD);
+      // An item deleted earlier is still stored under its name; adding it
+      // again brings that row back rather than making a second one.
+      const back: string[] = Array.isArray(data.reactivated) ? data.reactivated : [];
+      setAddNotice(
+        back.length > 0
+          ? `${back.join(", ")} had been removed from the list and is back, with the new values.`
+          : data.inserted
+          ? `${name} added.`
+          : `${name} was already on the list and has been updated.`
+      );
       await loadRows();
     } catch (e: any) {
       alert(e.message);
@@ -781,7 +814,11 @@ export default function CkParLevelsPage() {
   const buildDraft = (): OrderLine[] =>
     Object.entries(orderGroups).flatMap(([sup, group]) =>
       group.items.map((item) => {
-        const suggested = Math.max(0, (item.par_level ?? 0) - (item.current_stock ?? 0));
+        // Rounded up to the order step, the same number as the To Order column.
+        const suggested =
+          item.to_produce != null
+            ? item.to_produce
+            : Math.max(0, (item.par_level ?? 0) - (item.current_stock ?? 0));
         const price = Number(item.catalog_unit_price ?? 0) || 0;
         const orderUnit = (price > 0 && item.catalog_unit) ? item.catalog_unit : (item.unit || "");
         const factor = item.qty_convertible ? Number(item.qty_factor ?? 1) : null;
@@ -805,6 +842,11 @@ export default function CkParLevelsPage() {
           askQty,
           qty: askQty ? "" : String(factor !== null ? +(suggested * factor).toFixed(3) : suggested),
           suggested,
+          shortRaw:
+            item.to_produce_raw != null && Math.abs(item.to_produce_raw - suggested) > 1e-9
+              ? item.to_produce_raw
+              : null,
+          step: item.order_step ?? null,
           removed: false,
           unitPrice: price,
           priceSource: String(item.price_source || ""),
@@ -1227,7 +1269,7 @@ export default function CkParLevelsPage() {
 
           {/* Add Item */}
           <button
-            onClick={() => { setShowAddModal(true); setAddForm({ item_name: "", unit: "", par_level: "", category: "", supplier: "", notes: "" }); }}
+            onClick={() => { setShowAddModal(true); setAddForm(EMPTY_ADD); setAddNotice(""); }}
             className="rounded-xl border border-sky-500/30 bg-sky-500/15 px-4 py-2 text-sm font-medium text-sky-400 hover:bg-sky-500/25 transition-all"
           >
             + Add Item
@@ -1265,6 +1307,13 @@ export default function CkParLevelsPage() {
           </div>
         )}
 
+        {addNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+            <span data-testid="add-notice">{addNotice}</span>
+            <button onClick={() => setAddNotice("")} className="text-emerald-300/70 hover:text-emerald-200" aria-label="Dismiss">✕</button>
+          </div>
+        )}
+
         {/* Import result */}
         {importResult && (
           <div className={`rounded-xl border px-4 py-3 text-sm space-y-1 ${importResult.ok && importResult.errors.length === 0 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" : "border-amber-500/30 bg-amber-500/10 text-amber-300"}`}>
@@ -1272,6 +1321,11 @@ export default function CkParLevelsPage() {
               Import complete — {importResult.upserted_with_par} rows with Par Level saved
               ({importResult.inserted} new, {importResult.updated} updated)
             </div>
+            {(importResult.reactivated?.length ?? 0) > 0 && (
+              <div className="text-xs">
+                Back on the list (had been removed): {importResult.reactivated!.join(", ")}
+              </div>
+            )}
             {importResult.errors.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-xs space-y-0.5">
                 {importResult.errors.map((e, i) => <li key={i}>{e}</li>)}
@@ -1326,11 +1380,16 @@ export default function CkParLevelsPage() {
                     <th className="px-4 py-3 text-center">Unit</th>
                     <th className="px-4 py-3 text-center">Par Level</th>
                     <th className="px-4 py-3 text-center">Stock</th>
-                    {tab === "ck_produced" && (
-                      <th className="px-4 py-3 text-center" title="How much the kitchen makes at a time. What is short gets rounded up to a multiple of this.">
-                        Order Step
-                      </th>
-                    )}
+                    <th
+                      className="px-4 py-3 text-center"
+                      title={
+                        tab === "ck_produced"
+                          ? "How much the kitchen makes at a time. What is short gets rounded up to a multiple of this."
+                          : "How much is bought at a time, in the item's unit. What is short gets rounded up to a multiple of this."
+                      }
+                    >
+                      Order Step
+                    </th>
                     <th className="px-4 py-3 text-center">{gapLabel}</th>
                     {tab === "supplier" && (
                       <th className="px-4 py-3 text-left">Supplier</th>
@@ -1628,8 +1687,8 @@ export default function CkParLevelsPage() {
                           )}
                         </td>
 
-                        {/* Order Step — how much the kitchen makes at a time */}
-                        {tab === "ck_produced" && (
+                        {/* Order Step — how much is made (CK) or bought (supplier) at a time */}
+                        {(
                           <td className="px-4 py-2.5 text-center">
                             {editingStepId === row.id ? (
                               <input
@@ -1654,7 +1713,7 @@ export default function CkParLevelsPage() {
                                   setStepVal(String(row.order_step ?? ""));
                                 }}
                                 className="rounded-md bg-indigo-500/10 px-2 py-0.5 text-sm font-semibold text-indigo-300 hover:bg-indigo-500/20"
-                                title={`Made ${fmtNum(row.order_step)} ${row.unit} at a time. What is short is rounded up to a multiple of this.`}
+                                title={`${tab === "ck_produced" ? "Made" : "Bought"} ${fmtNum(row.order_step)} ${row.unit || ""} at a time. What is short is rounded up to a multiple of this.`}
                               >
                                 {fmtNum(row.order_step)}
                               </button>
@@ -1676,7 +1735,7 @@ export default function CkParLevelsPage() {
                                   setStepVal("");
                                 }}
                                 className="text-zinc-600 hover:text-zinc-400 text-xs"
-                                title="No rounding — the plan asks for exactly what is short."
+                                title={tab === "ck_produced" ? "No rounding — the plan asks for exactly what is short." : "No rounding — the order asks for exactly what is short."}
                               >
                                 —
                               </button>
@@ -1840,12 +1899,28 @@ export default function CkParLevelsPage() {
                 <input
                   type="text"
                   autoFocus
+                  list="ck-unlisted-count-items"
                   value={addForm.item_name}
-                  onChange={(e) => setAddForm((f) => ({ ...f, item_name: e.target.value }))}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    // Picking a name from the CK count fills in the unit it is
+                    // counted in, so the stock column links up from the start.
+                    const hit = unlisted.find((u) => u.item_name.toLowerCase() === v.trim().toLowerCase());
+                    setAddForm((f) => ({ ...f, item_name: v, unit: hit && !f.unit.trim() ? hit.unit : f.unit }));
+                  }}
                   onKeyDown={(e) => { if (e.key === "Enter") void handleAddItem(); }}
-                  placeholder="e.g. PHILADELPHIA CREAM CHEESE"
+                  placeholder={tab === "ck_produced" ? "e.g. Gyudon Sauce" : "e.g. PHILADELPHIA CREAM CHEESE"}
                   className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-sky-500/50"
                 />
+                <datalist id="ck-unlisted-count-items">
+                  {unlisted.map((u) => (
+                    <option key={u.item_name} value={u.item_name}>{[u.unit, u.category].filter(Boolean).join(" · ")}</option>
+                  ))}
+                </datalist>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Use the name as it is on the CK inventory count, or the stock will not link.
+                  {unlisted.length > 0 && ` ${unlisted.length} counted item${unlisted.length === 1 ? " is" : "s are"} on neither list — start typing to pick one.`}
+                </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1870,6 +1945,18 @@ export default function CkParLevelsPage() {
                     className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-sky-500/50"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Order Step</label>
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={addForm.order_step}
+                  onChange={(e) => setAddForm((f) => ({ ...f, order_step: e.target.value }))}
+                  placeholder={tab === "ck_produced" ? "Made at a time, e.g. 5 — blank: no rounding" : "Bought at a time, e.g. 1 — blank: no rounding"}
+                  className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-sky-500/50"
+                />
               </div>
               {tab === "supplier" && (
                 <div className="grid grid-cols-2 gap-3">
@@ -2030,7 +2117,11 @@ export default function CkParLevelsPage() {
                                 </div>
                               ) : qtyOf(line) !== line.suggested ? (
                                 <div className="mt-0.5 text-[10px] text-zinc-500">
-                                  par − stock: {fmtNum(line.suggested)} {line.needUnit}
+                                  {line.shortRaw != null ? "suggested" : "par − stock"}: {fmtNum(line.suggested)} {line.needUnit}
+                                </div>
+                              ) : line.shortRaw != null ? (
+                                <div className="mt-0.5 text-[10px] text-zinc-500">
+                                  {fmtNum(line.shortRaw)} short, rounded up to a step of {fmtNum(line.step ?? 0)}
                                 </div>
                               ) : null}
                             </td>
