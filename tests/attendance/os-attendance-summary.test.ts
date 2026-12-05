@@ -48,7 +48,7 @@ describe("OS Attendance summary — leave is not absence", () => {
   });
 
   it("carries the split into the exported CSV, which the screen did not before", () => {
-    expect(summary).toContain('"Staff,Branch,Worked Days,Absences,On Leave,Late Count,Late Minutes,No Clockout"');
+    expect(summary).toContain('"Staff,Branch,Worked Days,Absences,On Leave,Late Count,Late Minutes,Left Early Count,Left Early Minutes,No Clockout"');
     expect(summary).toContain("r.leave_days ?? 0");
   });
 

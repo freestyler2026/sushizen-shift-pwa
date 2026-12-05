@@ -4,7 +4,7 @@ import { readError } from "@/lib/image-compress";
 import { isoToday, isoDate } from "@/lib/date";
 import {
   AlertTriangle, BarChart2, CheckCircle, ChevronDown, ChevronRight,
-  Clock, Download, Fingerprint, Loader2, MapPin, Pencil, Plus,
+  Clock, Download, Fingerprint, Loader2, LogOut, MapPin, Pencil, Plus,
   RefreshCw, Trash2, Upload, XCircle, User,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2857,10 +2857,25 @@ type SummaryRow = {
   leave_days?: number;
   late_count: number;
   total_late_min: number;
+  /** Clocked out 5+ minutes before the published shift's end — the same
+   *  comparison as Schedule against Clock Out on Daily Report, over the period.
+   *  Added 2026-12-05 (Yusuke Uejima). Optional until the server sends it. */
+  early_leave_count?: number;
+  total_early_leave_min?: number;
   no_clockout_count: number;
 };
 
-type SortKey = "absent" | "late" | "late_min" | "name";
+type SortKey = "absent" | "late" | "late_min" | "early" | "early_min" | "name";
+
+/** 0 → "—", 45 → "45m", 170 → "2h 50m". */
+function fmtSummaryMin(min: number): string {
+  if (!min) return "—";
+  return min < 60 ? `${min}m` : `${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
+const EARLY_TITLE =
+  "Clocked out 5 or more minutes before the scheduled end (the published shift, as in the Schedule column on Daily Report). " +
+  "A clock-out before the shift started is not counted.";
 
 function AttendanceSummaryTab({ city }: { city: string }) {
   const today = isoToday();
@@ -2897,6 +2912,8 @@ function AttendanceSummaryTab({ city }: { city: string }) {
       sortKey === "absent"   ? (a, b) => b.absent_count - a.absent_count :
       sortKey === "late"     ? (a, b) => b.late_count - a.late_count :
       sortKey === "late_min" ? (a, b) => b.total_late_min - a.total_late_min :
+      sortKey === "early"    ? (a, b) => (b.early_leave_count ?? 0) - (a.early_leave_count ?? 0) :
+      sortKey === "early_min" ? (a, b) => (b.total_early_leave_min ?? 0) - (a.total_early_leave_min ?? 0) :
                                (a, b) => a.staff_name.localeCompare(b.staff_name);
     return [...rows].sort(sortAsc ? (a, b) => -fn(a, b) : fn);
   }, [rows, sortKey, sortAsc]);
@@ -2912,10 +2929,11 @@ function AttendanceSummaryTab({ city }: { city: string }) {
   }
 
   function downloadCsv() {
-    const header = "Staff,Branch,Worked Days,Absences,On Leave,Late Count,Late Minutes,No Clockout";
+    const header = "Staff,Branch,Worked Days,Absences,On Leave,Late Count,Late Minutes,Left Early Count,Left Early Minutes,No Clockout";
     const lines = sorted.map(r =>
       [r.staff_name, r.branch_code, r.worked_days, r.absent_count, r.leave_days ?? 0,
-       r.late_count, r.total_late_min, r.no_clockout_count].join(",")
+       r.late_count, r.total_late_min, r.early_leave_count ?? 0, r.total_early_leave_min ?? 0,
+       r.no_clockout_count].join(",")
     );
     const blob = new Blob([header + "\n" + lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -2926,6 +2944,7 @@ function AttendanceSummaryTab({ city }: { city: string }) {
 
   const totalAbsent = rows.reduce((s, r) => s + r.absent_count, 0);
   const totalLate   = rows.reduce((s, r) => s + r.late_count, 0);
+  const totalEarly  = rows.reduce((s, r) => s + (r.early_leave_count ?? 0), 0);
   const flaggedStaff = rows.filter(r => r.absent_count >= 3 || r.late_count >= 5).length;
 
   return (
@@ -2965,11 +2984,12 @@ function AttendanceSummaryTab({ city }: { city: string }) {
 
       {/* KPI cards */}
       {fetched && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[
             { label: "Staff", value: rows.length, icon: <User size={14} />, color: "text-white" },
             { label: "Total Absences", value: totalAbsent, icon: <AlertTriangle size={14} />, color: totalAbsent > 0 ? "text-red-400" : "text-white" },
             { label: "Total Late", value: totalLate, icon: <Clock size={14} />, color: totalLate > 0 ? "text-amber-400" : "text-white" },
+            { label: "Total Left Early", value: totalEarly, icon: <LogOut size={14} />, color: totalEarly > 0 ? "text-sky-300" : "text-white" },
             { label: "Flagged Staff", value: flaggedStaff, icon: <BarChart2 size={14} />, color: flaggedStaff > 0 ? "text-orange-400" : "text-white" },
           ].map(k => (
             <div key={k.label} className="rounded-xl border border-white/8 bg-white/4 px-4 py-3">
@@ -3015,6 +3035,16 @@ function AttendanceSummaryTab({ city }: { city: string }) {
                     Late Time <SortIcon k="late_min" />
                   </button>
                 </th>
+                <th className="px-3 py-2.5 text-right" title={EARLY_TITLE}>
+                  <button onClick={() => toggleSort("early")} className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300">
+                    Left Early <SortIcon k="early" />
+                  </button>
+                </th>
+                <th className="px-3 py-2.5 text-right" title={EARLY_TITLE}>
+                  <button onClick={() => toggleSort("early_min")} className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300">
+                    Early Time <SortIcon k="early_min" />
+                  </button>
+                </th>
                 <th className="px-3 py-2.5 text-right text-[10px] font-semibold uppercase tracking-widest text-zinc-500">No C/O</th>
                 <th className="px-3 py-2.5 text-center text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Status</th>
               </tr>
@@ -3023,9 +3053,9 @@ function AttendanceSummaryTab({ city }: { city: string }) {
               {sorted.map((row, i) => {
                 const absentFlag = row.absent_count >= 3;
                 const lateFlag   = row.late_count >= 5;
-                const lateMinFmt = row.total_late_min === 0 ? "—"
-                  : row.total_late_min < 60 ? `${row.total_late_min}m`
-                  : `${Math.floor(row.total_late_min / 60)}h ${row.total_late_min % 60}m`;
+                const lateMinFmt = fmtSummaryMin(row.total_late_min);
+                const earlyCount = row.early_leave_count ?? 0;
+                const earlyMin = row.total_early_leave_min ?? 0;
                 return (
                   <tr key={row.staff_name} className={`border-b border-white/5 transition-colors hover:bg-white/3 ${i % 2 === 0 ? "" : "bg-white/[0.015]"}`}>
                     <td className="px-4 py-2.5 font-medium text-white">{row.staff_name}</td>
@@ -3056,6 +3086,16 @@ function AttendanceSummaryTab({ city }: { city: string }) {
                     <td className={`px-3 py-2.5 text-right tabular-nums text-xs ${row.total_late_min >= 60 ? "text-amber-400" : "text-zinc-400"}`}>
                       {lateMinFmt}
                     </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">
+                      {earlyCount > 0 ? (
+                        <span className="inline-flex items-center justify-center rounded-full bg-zinc-700/50 px-2 py-0.5 text-xs font-bold text-zinc-300">
+                          {earlyCount}
+                        </span>
+                      ) : <span className="text-zinc-600">—</span>}
+                    </td>
+                    <td className={`px-3 py-2.5 text-right tabular-nums text-xs ${earlyMin >= 60 ? "text-sky-300" : "text-zinc-400"}`}>
+                      {fmtSummaryMin(earlyMin)}
+                    </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-xs text-zinc-500">
                       {row.no_clockout_count > 0 ? row.no_clockout_count : "—"}
                     </td>
@@ -3082,7 +3122,8 @@ function AttendanceSummaryTab({ city }: { city: string }) {
             </tbody>
           </table>
           <p className="px-4 py-2 text-xs text-zinc-600">
-            {rows.length} staff · Flagged: Absent ≥ 3 days (red) or Late ≥ 5 times (amber)
+            {rows.length} staff · Flagged: Absent ≥ 3 days (red) or Late ≥ 5 times (amber) ·
+            Left Early: clocked out 5+ min before the scheduled end
           </p>
         </div>
       )}
