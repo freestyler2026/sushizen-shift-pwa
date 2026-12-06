@@ -15,7 +15,8 @@
  *       startDate, endDate (UTC midnight of each local date), queryNames:[...] }
  *   operation-peak-hour-list           → local_date, local_hour, total_transaction
  *   operation-store-offline-hours-metric → offline_hours_date, _in_minutes, _rate
- * with the portal's own headers (x-mts-ssid, x-mex-resource, X-CSRF-Token).
+ * with the portal's own headers (x-mex-resource, X-CSRF-Token; x-mts-ssid only
+ * when the session holds a JWT — see headersFor).
  * Without them it answers 403; with the store missing, 400; with paging
  * fields in the body, 500. The store's ids come from user-profile/v1/store-list.
  *
@@ -59,8 +60,23 @@ function headersFor(session) {
     .filter((o) => o.origin === 'https://merchant.grab.com')
     .flatMap((o) => (o.localStorage || []).map((x) => [x.name, x.value])));
   const ck = Object.fromEntries((session.cookies || []).map((c) => [c.name, c.value]));
+  // x-mex-resource: what the portal sends (its `Se()` helper) — the user's own
+  // resource keys from userPermissionData (a store manager has one:
+  // "zeus_store:<gfid>"), and only failing that the selected merchant group.
+  // Since 2026-12-01 Insights refuses "zeus_merchant:PHMG..." with 403 UN1001
+  // "forbidden by user permission", even with get:insight on the account;
+  // the store key (or no header) gets 200. Measured on trends with Taft's
+  // session, 2026-12-06.
   let resource = '';
-  try { resource = JSON.parse(ls.selectedResource || '""'); } catch { /* none */ }
+  try { resource = (JSON.parse(ls.userPermissionData || '{}').resourceKeysSet || []).join(','); } catch { /* none */ }
+  if (!resource) {
+    try { resource = JSON.parse(ls.selectedResource || '""'); } catch { /* none */ }
+  }
+  // x-mts-ssid: the portal stopped keeping a JWT in localStorage (the key is
+  // there, empty) and authenticates by cookie; when it does, it sends no
+  // x-mts-ssid at all. An empty one is part of what got the 403, so send it
+  // only when there is a token to send.
+  const ssid = ls.JWT ? { 'x-mts-ssid': ls.JWT } : {};
   return {
     Cookie: (session.cookies || []).filter((c) => c.domain === '.grab.com' || c.domain === 'merchant.grab.com')
       .map((c) => `${c.name}=${c.value}`).join('; '),
@@ -69,7 +85,7 @@ function headersFor(session) {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
     Referer: 'https://merchant.grab.com/insights/operations',
     Origin: 'https://merchant.grab.com',
-    'x-mts-ssid': ls.JWT || '',
+    ...ssid,
     'x-mex-resource': resource,
     'x-mex-version': 'v2',
     'x-agent': 'mexapp',
