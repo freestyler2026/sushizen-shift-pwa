@@ -2016,6 +2016,7 @@ function ItemMasterView({ onBack, city }: ItemMasterProps) {
         <ItemMasterStorePar
           city={city}
           branch={parBranch}
+          sourceType={sourceFilter}
           items={items}
           sections={sections}
           sectionTitle={(sec) => sectionLabel(sec, sections)}

@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 function renderGrid() {
-  render(<ItemMasterStorePar city="manila" branch="TAFT" items={ITEMS}
+  render(<ItemMasterStorePar city="manila" branch="TAFT" sourceType="warehouse" items={ITEMS}
     sections={["SUSHI BOX", "SUPPLIER", "HOT_SAUCE"]} sectionTitle={(s) => s} />);
 }
 
@@ -140,5 +140,70 @@ describe("Item Master — a store's par and order step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(await screen.findByText(/A par cannot be left blank — type 0 for none: Sushi Box 12pc - Inner Box \(Tue\)/)).toBeTruthy();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+});
+
+// ── Supplier tab: the list supplier orders are built from ────────────────
+
+const SUPPLIER_LIST = {
+  ok: true, store: "TAFT",
+  items: [
+    { id: 31, item_code: "SEAFOOD-001", item_name: "Fresh Salmon Fillet (1pkt=1.5-1.8kg)", unit: "kg",
+      supplier_name: "Three-S", par_level: 35, par_level_weekday: 28, par_level_weekend: 35, order_step: null, is_active: true },
+    { id: 32, item_code: "VEG-001", item_name: "Cabbage", unit: "kg", supplier_name: "Veg Co",
+      par_level: 2, par_level_weekday: null, par_level_weekend: null, order_step: 0.5, is_active: true },
+    { id: 33, item_code: "VEG-OLD", item_name: "Old Lettuce", unit: "kg", supplier_name: "Veg Co",
+      par_level: 1, par_level_weekday: 1, par_level_weekend: 1, order_step: null, is_active: false },
+  ],
+};
+
+function mockSupplier() {
+  mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    calls.push({ url: String(url), method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (method === "PATCH") return ok({ ok: true, item: {} });
+    return ok(SUPPLIER_LIST);
+  });
+}
+
+describe("Item Master — Supplier tab edits the supplier ordering list", () => {
+  it("reads the store's supplier list, not the count-sheet par", async () => {
+    mockSupplier();
+    render(<ItemMasterStorePar city="manila" branch="TAFT" sourceType="supplier" items={ITEMS}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    await screen.findByText("Fresh Salmon Fillet (1pkt=1.5-1.8kg)");
+    expect(calls[0].url).toContain("/api/admin/store-supplier/catalog/TAFT");
+    expect(calls.some((c) => c.url.includes("/store-par?"))).toBe(false);
+    expect(box("Weekday Par for Fresh Salmon Fillet (1pkt=1.5-1.8kg)").value).toBe("28");
+    expect(box("Weekend Par for Fresh Salmon Fillet (1pkt=1.5-1.8kg)").value).toBe("35");
+    // No weekday / weekend par: the plain par it orders against shows in grey.
+    expect(box("Weekday Par for Cabbage").placeholder).toBe("2");
+    expect(box("Order Step for Cabbage").value).toBe("0.5");
+    expect(screen.queryByText("Old Lettuce")).toBeNull();
+  });
+
+  it("sends only the numbers that changed, one row at a time", async () => {
+    mockSupplier();
+    render(<ItemMasterStorePar city="manila" branch="CUBAO" sourceType="supplier" items={ITEMS}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    await screen.findByText("Cabbage");
+    expect(calls[0].url).toContain("/catalog/CUB");
+    fireEvent.change(box("Weekend Par for Fresh Salmon Fillet (1pkt=1.5-1.8kg)"), { target: { value: "30" } });
+    fireEvent.change(box("Order Step for Fresh Salmon Fillet (1pkt=1.5-1.8kg)"), { target: { value: "1" } });
+    fireEvent.change(box("Order Step for Cabbage"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save 3 changes" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+    const patch = (id: number) => calls.find((c) => c.method === "PATCH" && c.url.endsWith(`/catalog/CUB/${id}`))!.body;
+    expect(patch(31)).toEqual({ par_level_weekend: 30, order_step: 1 });
+    expect(patch(32)).toEqual({ order_step: null });
+    expect((await screen.findByRole("status")).textContent).toContain("Saved 2 items for Cubao's supplier orders.");
+  });
+
+  it("the warehouse has no supplier list to edit", () => {
+    mockSupplier();
+    render(<ItemMasterStorePar city="manila" branch="WAREHOUSE" sourceType="supplier" items={ITEMS}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    expect(screen.getByText(/Warehouse has no supplier ordering list/)).toBeTruthy();
+    expect(calls).toHaveLength(0);
   });
 });

@@ -39,6 +39,8 @@ interface CatalogItem {
   par_level: number;
   par_level_weekday: number | null;
   par_level_weekend: number | null;
+  /** Set on the Item Master (store → Supplier tab). Blank: no rounding. */
+  order_step?: number | null;
   supplier_name: string;
   is_active: boolean;
   notes: string | null;
@@ -272,6 +274,7 @@ export default function StoreParLevelsPage() {
                         <th className="px-4 py-2 text-left text-xs text-zinc-500 font-medium">Category</th>
                         <th className="px-4 py-2 text-right text-xs text-zinc-500 font-medium" title="Sun/Tue order → Mon/Wed delivery">Weekday Par</th>
                         <th className="px-4 py-2 text-right text-xs text-zinc-500 font-medium" title="Thu order → Fri delivery">Weekend Par</th>
+                        <th className="px-4 py-2 text-right text-xs text-zinc-500 font-medium" title="The order is rounded up to a multiple of this. Set on Item Master → store → Supplier.">Step</th>
                         <th className="px-4 py-2 text-left text-xs text-zinc-500 font-medium">Unit</th>
                         <th className="px-4 py-2 text-center text-xs text-zinc-500 font-medium">Active</th>
                         <th className="px-4 py-2" />
@@ -292,6 +295,9 @@ export default function StoreParLevelsPage() {
                             {item.par_level_weekend != null
                               ? <span className="text-sky-400 font-semibold">{item.par_level_weekend}</span>
                               : <span className="text-zinc-500 text-xs">{item.par_level}</span>}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-xs text-zinc-300">
+                            {item.order_step != null && Number(item.order_step) > 0 ? Number(item.order_step) : <span className="text-zinc-600">—</span>}
                           </td>
                           <td className="px-4 py-2.5 text-xs text-zinc-400">{item.unit}</td>
                           <td className="px-4 py-2.5 text-center">

@@ -73,17 +73,40 @@ const fmt = (v: number | null | undefined) =>
 
 const parKey = (code: string, day: string) => `${code}|${day}`;
 
-export default function ItemMasterStorePar({
-  city, branch, items, sections, sectionTitle,
-}: {
+interface Props {
   city: CityParam;
   branch: string;
+  /** Which Item Master tab is open: "supplier", "ck" or "warehouse". */
+  sourceType: string;
   /** The items of the Item Master tab being looked at (Supplier / CK / Warehouse). */
   items: StoreParItem[];
   /** Category order, as the Item Master shows it. */
   sections: string[];
   sectionTitle: (sec: string) => string;
-}) {
+}
+
+/** Branch name → the store code the supplier ordering list is kept under. */
+export const SUPPLIER_ORDER_STORE: Record<string, string> = {
+  PARANAQUE: "PAR", CUBAO: "CUB", TAFT: "TAFT",
+};
+
+/**
+ * Supplier items are ordered from the store's supplier ordering list (Store Par
+ * Levels: a weekday and a weekend par), not from the count-sheet par the CK and
+ * Warehouse tabs edit -- in Manila that par is 0 on all but 3 supplier rows.
+ * Editing it here would be a save that changes no order, so the Supplier tab
+ * edits the list the order is built from.
+ */
+export default function ItemMasterStorePar(props: Props) {
+  if (props.sourceType === "supplier") {
+    return <SupplierOrderPar branch={props.branch} />;
+  }
+  return <CountSheetStorePar {...props} />;
+}
+
+function CountSheetStorePar({
+  city, branch, items, sections, sectionTitle,
+}: Props) {
   const [grid, setGrid] = useState<StoreParGrid | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -370,6 +393,231 @@ export default function ItemMasterStorePar({
           {active.length ? "No item matches that search." : "No active items on this tab."}
         </div>
       )}
+    </div>
+  );
+}
+
+
+// ── Supplier tab: the store's supplier ordering list ───────────────────────
+
+interface SupplierRow {
+  id: number;
+  item_code: string;
+  item_name: string;
+  unit: string;
+  supplier_name: string;
+  par_level: number | null;
+  par_level_weekday: number | null;
+  par_level_weekend: number | null;
+  order_step?: number | null;
+  is_active: boolean;
+}
+
+type SupField = "par_level_weekday" | "par_level_weekend" | "order_step";
+const SUP_FIELDS: { key: SupField; label: string; title: string }[] = [
+  { key: "par_level_weekday", label: "Weekday Par", title: "Mon / Wed delivery (Sun / Tue order)" },
+  { key: "par_level_weekend", label: "Weekend Par", title: "Friday delivery (Thu order) — carries Fri, Sat and Sun" },
+  { key: "order_step", label: "Order Step", title: "The order is rounded up to a multiple of this. Blank: no rounding." },
+];
+
+const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
+
+function SupplierOrderPar({ branch }: { branch: string }) {
+  const store = SUPPLIER_ORDER_STORE[branch];
+  const [rows, setRows] = useState<SupplierRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [search, setSearch] = useState("");
+  const [edits, setEdits] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    if (!store) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/store-supplier/catalog/${store}`, {
+        headers: getAuthHeaders(), cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Could not read ${branchLabel(branch)}'s supplier list (${res.status}).`);
+      const d = (await res.json()) as { items?: SupplierRow[] };
+      setRows((d.items || []).filter((r) => r.is_active));
+      setEdits({});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not read the supplier list.");
+    } finally {
+      setLoading(false);
+    }
+  }, [store, branch]);
+
+  useEffect(() => { setNotice(""); void load(); }, [load]);
+
+  const key = (id: number, f: SupField) => `${id}|${f}`;
+  const current = (r: SupplierRow, f: SupField) => fmt(num(r[f]));
+  const changed = (r: SupplierRow, f: SupField) => {
+    const t = edits[key(r.id, f)];
+    return t !== undefined && t.trim() !== current(r, f);
+  };
+  const changedCount = rows.reduce((n, r) => n + SUP_FIELDS.filter((f) => changed(r, f.key)).length, 0);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? rows.filter((r) => r.item_name.toLowerCase().includes(q) || r.supplier_name.toLowerCase().includes(q)) : rows;
+  }, [rows, search]);
+  const bySupplier = useMemo(() => {
+    const m: Record<string, SupplierRow[]> = {};
+    for (const r of shown) (m[r.supplier_name] ??= []).push(r);
+    return Object.entries(m).sort(([a], [b]) => a.localeCompare(b));
+  }, [shown]);
+
+  async function save() {
+    setError("");
+    setNotice("");
+    const blanked: string[] = [];
+    const bad: string[] = [];
+    const patches: { row: SupplierRow; body: Partial<Record<SupField, number | null>> }[] = [];
+    for (const r of rows) {
+      const body: Partial<Record<SupField, number | null>> = {};
+      for (const { key: f } of SUP_FIELDS) {
+        if (!changed(r, f)) continue;
+        const t = edits[key(r.id, f)].trim();
+        if (t === "") {
+          if (f === "order_step") { body[f] = null; continue; }
+          blanked.push(r.item_name); continue;
+        }
+        const v = Number(t);
+        if (!Number.isFinite(v) || v < 0) { bad.push(r.item_name); continue; }
+        body[f] = v;
+      }
+      if (Object.keys(body).length) patches.push({ row: r, body });
+    }
+    if (blanked.length || bad.length) {
+      setError([
+        blanked.length ? `A par cannot be left blank — type 0 for none: ${[...new Set(blanked)].join(", ")}.` : "",
+        bad.length ? `Not a number of 0 or more: ${[...new Set(bad)].join(", ")}.` : "",
+      ].filter(Boolean).join(" "));
+      return;
+    }
+    setSaving(true);
+    let saved = 0;
+    const failed: string[] = [];
+    try {
+      for (const { row, body } of patches) {
+        const res = await fetch(`${API_BASE}/api/admin/store-supplier/catalog/${store}/${row.id}`, {
+          method: "PATCH", headers: getAuthHeaders(), body: JSON.stringify(body),
+        });
+        if (res.ok) saved++; else failed.push(`${row.item_name} (${res.status})`);
+      }
+      if (failed.length) setError(`Not saved: ${failed.join(", ")}.`);
+      if (saved) setNotice(`Saved ${saved} item${saved === 1 ? "" : "s"} for ${branchLabel(branch)}'s supplier orders.`);
+      await load();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!store) {
+    return (
+      <div className={`${GLASS_CARD} p-5 text-sm text-zinc-400`}>
+        {branchLabel(branch)} has no supplier ordering list — supplier orders are made by the stores
+        (Paranaque, Cubao, Taft). Pick a store, or open the Central Kitchen or Warehouse tab.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className={`${GLASS_CARD} space-y-3 p-4`}>
+        <p className="text-xs leading-relaxed text-zinc-400">
+          The par <span className="font-semibold text-zinc-200">{branchLabel(branch)}</span>&rsquo;s supplier
+          orders are built from (the same list as Store Par Levels). Monday and Wednesday deliveries use the{" "}
+          <span className="text-zinc-300">Weekday Par</span>; the Friday delivery uses the{" "}
+          <span className="text-zinc-300">Weekend Par</span>, since it carries Friday to Sunday.{" "}
+          <span className="text-zinc-300">Order Step</span> rounds the order up (short 1.8 with a step of 0.5
+          orders 2); blank means no rounding.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[180px] flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <input className={`${INPUT_CLASS} pl-9`} placeholder="Search items or suppliers…" value={search}
+              onChange={(e) => setSearch(e.target.value)} aria-label="Search supplier items" />
+          </div>
+          <button type="button" onClick={() => setEdits({})} disabled={!changedCount || saving}
+            className={`${SECONDARY_BUTTON} flex items-center gap-1.5 text-xs disabled:opacity-40`}>
+            <Undo2 className="h-3.5 w-3.5" />Discard
+          </button>
+          <button type="button" onClick={() => void save()} disabled={!changedCount || saving}
+            className={`${PRIMARY_BUTTON} flex items-center gap-1.5 text-xs disabled:opacity-40`}>
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            {changedCount ? `Save ${changedCount} change${changedCount === 1 ? "" : "s"}` : "Save"}
+          </button>
+        </div>
+      </div>
+
+      {notice && <div role="status" className="rounded-2xl border border-emerald-500/25 bg-emerald-500/8 px-4 py-3 text-sm text-emerald-300">✓ {notice}</div>}
+      {error && <div className="rounded-2xl border border-red-500/30 bg-red-500/8 px-4 py-3 text-sm text-red-300">{error}</div>}
+
+      {loading && !rows.length ? (
+        <div className={`${GLASS_CARD} flex items-center justify-center gap-2 py-10 text-zinc-500`}>
+          <Loader2 className="h-4 w-4 animate-spin" />Loading…
+        </div>
+      ) : !shown.length ? (
+        <div className={`${GLASS_CARD} py-10 text-center text-sm text-zinc-500`}>
+          {rows.length ? "No item matches that search." : `${branchLabel(branch)} has no supplier items yet. Add them on Store Par Levels.`}
+        </div>
+      ) : bySupplier.map(([supplier, list]) => (
+        <div key={supplier} className={GLASS_CARD}>
+          <div className="flex items-center justify-between border-b border-white/5 px-5 py-3">
+            <h3 className={T_SECTION}>{supplier}</h3>
+            <span className="text-xs text-zinc-500">{list.length} items</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-white/5">
+                  <th className={`${TABLE_HEADER} px-4 py-2 text-left`}>Item</th>
+                  <th className={`${TABLE_HEADER} px-3 py-2 text-center`}>Unit</th>
+                  {SUP_FIELDS.map((f) => (
+                    <th key={f.key} className={`${TABLE_HEADER} px-2 py-2 text-center`} title={f.title}>{f.label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((r) => (
+                  <tr key={r.id} className="border-b border-white/5 last:border-0">
+                    <td className="px-4 py-2">
+                      <div className="text-zinc-100">{r.item_name}</div>
+                      <div className="text-[11px] text-zinc-600">{r.item_code}</div>
+                    </td>
+                    <td className="px-3 py-2 text-center text-xs text-zinc-400">{r.unit}</td>
+                    {SUP_FIELDS.map(({ key: f, label }) => {
+                      const k = key(r.id, f);
+                      const isPar = f !== "order_step";
+                      // A row with no weekday / weekend par orders against its
+                      // plain par; show that in grey rather than an empty box.
+                      const fallback = isPar && r[f] == null && r.par_level != null ? fmt(num(r.par_level)) : "—";
+                      return (
+                        <td key={f} className="px-2 py-1.5">
+                          <input
+                            type="number" inputMode="decimal" step="any" min="0"
+                            aria-label={`${label} for ${r.item_name}`}
+                            value={edits[k] !== undefined ? edits[k] : current(r, f)}
+                            placeholder={fallback}
+                            onChange={(e) => setEdits((p) => ({ ...p, [k]: e.target.value }))}
+                            className={`${f === "order_step" ? "w-20" : "w-24"} rounded-lg border px-2 py-1 text-right text-sm tabular-nums text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-violet-500 ${
+                              changed(r, f) ? "border-amber-400/60 bg-amber-400/10" : "border-white/10 bg-white/5"}`}
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
