@@ -10,6 +10,7 @@ import {
 import SelectDark from "@/components/SelectDark";
 import { EVERY_CITY, STORE_BRANCHES, asInventoryCity, withCity, worksInEveryCity } from "@/lib/daily-inventory-city";
 import StoreStockView, { STOCK_BRANCHES } from "@/components/admin/StoreStockView";
+import ItemMasterStorePar, { branchLabel } from "@/components/admin/ItemMasterStorePar";
 import { getAuth, getAuthHeaders, getUploadHeaders, refreshAuthFromApi } from "@/lib/auth";
 import { IncomingNote, incomingFor as incomingLinesFor, type IncomingPayload } from "@/components/IncomingNote";
 import {
@@ -1112,6 +1113,19 @@ interface ItemMasterProps {
 
 function ItemMasterView({ onBack, city }: ItemMasterProps) {
   const [sourceFilter, setSourceFilter] = useState<SourceType>("ck");
+  // Whose par the table shows: "" is the item's own default, a branch is that
+  // store's par and order step per order day, edited in place (Yusuke,
+  // 2026-12-07 -- it used to mean exporting the store's Excel and importing it).
+  const [parBranch, setParBranch] = useState("");
+  const [parBranches, setParBranches] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    apiFetch(withCity("/api/daily-inventory/store-par/branches", city))
+      .then((r) => r.json() as Promise<{ branches?: string[] }>)
+      .then((d) => { if (live) { setParBranches(d.branches || []); setParBranch((b) => (d.branches || []).includes(b) ? b : ""); } })
+      .catch(() => { if (live) setParBranches([]); });
+    return () => { live = false; };
+  }, [city]);
   const [items, setItems] = useState<InvItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -1908,6 +1922,24 @@ function ItemMasterView({ onBack, city }: ItemMasterProps) {
             </button>
           ))}
         </div>
+
+        {parBranches.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/5 pt-3">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Par &amp; Order Step for</span>
+            {["", ...parBranches].map((b) => (
+              <button key={b || "default"} type="button" onClick={() => setParBranch(b)}
+                aria-pressed={parBranch === b}
+                title={b ? `${branchLabel(b)}'s own par and order step, per order day` : "The item's default par (used where a store has none)"}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  parBranch === b
+                    ? "bg-violet-500/25 text-violet-100 ring-1 ring-violet-400/40"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}>
+                {b ? branchLabel(b) : "Item default"}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {msg && <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/8 px-4 py-3 text-sm text-emerald-300">✓ {msg}</div>}
@@ -1980,7 +2012,17 @@ function ItemMasterView({ onBack, city }: ItemMasterProps) {
         </div>
       )}
 
-      {!loading && sections.map((sec) => {
+      {!loading && parBranch && (
+        <ItemMasterStorePar
+          city={city}
+          branch={parBranch}
+          items={items}
+          sections={sections}
+          sectionTitle={(sec) => sectionLabel(sec, sections)}
+        />
+      )}
+
+      {!loading && !parBranch && sections.map((sec) => {
         const secItems = items.filter((i) => i.section === sec);
         return (
           <div key={sec} className={GLASS_CARD}>
