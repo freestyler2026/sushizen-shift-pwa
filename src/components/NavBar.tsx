@@ -290,6 +290,7 @@ const ADMIN_ITEMS: NavItem[] = [
   { href: "/admin/business-events", label: "Business Events Log", icon: Globe, adminOnly: true, match: "prefix" , cat: "money" },
   // { href: "/admin/attendance", label: "Attendance", icon: UserCheck, adminOnly: true, match: "prefix" }, // Bayzat contract ended
   { href: "/admin/os-attendance", label: "OS Attendance", icon: Fingerprint, adminOnly: true, match: "prefix" , cat: "shift" },
+  { href: "/admin/break-monitor", label: "Break Monitor", icon: Timer, adminOnly: true, match: "prefix" , cat: "shift" },
   { href: "/admin/absences", label: "Absences", icon: UserX, adminOnly: true, match: "exact" , cat: "shift" },
   { href: "/admin/renewals", label: "Renewals", icon: ScrollText, adminOnly: true, match: "prefix" , cat: "people" },
   { href: "/admin/staff", label: "Staff", icon: Users, adminOnly: true, match: "prefix", excludePrefix: "/admin/staff/roles" , cat: "people" },
@@ -612,6 +613,8 @@ export default function NavBar() {
     if (href === "/admin/market-analysis") return canAccessMarketAnalysisAdmin(auth);
     if (href === "/admin/store-opening") return canAccessStoreOpeningAdmin(auth);
     if (href === "/admin/payments") return canAccessPaymentsAdmin(auth);
+    // Over Break control (owner, 2026-12-08): management, HR and the back office.
+    if (href === "/admin/break-monitor") return ["HQ", "ADMIN", "MANILA_MANAGEMENT", "HR_MANAGER", "MANILA_MANAGER_CANDIDATE", "MANAGER", "CK_MANILA", "DUBAI_MANAGEMENT"].includes(role);
     if (href === "/admin/store-par-levels") return ["HQ", "ADMIN", "MANILA_MANAGEMENT"].includes(role) || channelAccessForRoute("/admin/store-par-levels", auth);
     if (href === "/admin/store-supplier-orders") return ["HQ", "ADMIN", "MANILA_MANAGEMENT"].includes(role) || hasChannelAccess("admin.store_supplier_orders", ["view"], auth);
     // Through hasChannelAccess like its neighbours. Its own `.includes()` did

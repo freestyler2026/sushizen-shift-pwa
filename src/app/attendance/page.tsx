@@ -25,6 +25,7 @@ import { prepareDataUrl } from "@/lib/image-compress";
 import { getAuth, getAuthHeaders, canAccessAttendancePage } from "@/lib/auth";
 import { ACTION_NOUN, isNetworkFailure } from "@/lib/attendanceErrors";
 import { GLASS_CARD } from "@/lib/ui-tokens";
+import BreakReturnPanel from "@/components/BreakReturnPanel";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,10 @@ interface AttendanceBreak {
   break_out_at: string | null;
   duration_min: number | null;
   reminder_sent: boolean;
+  /** Set once the person asked to return at a branch that confirms by QR. */
+  return_requested_at?: string | null;
+  approved_by?: string | null;
+  end_basis?: string | null;
 }
 
 interface TodayData {
@@ -660,9 +665,18 @@ export default function AttendancePage() {
           visit_end: "Visit ended ✓",
           break_in: "Break started ✓",
           break_out: "Break ended ✓",
+          break_return_request: "Return requested — show the QR to your PIC ✓",
         };
         consecutiveFailRef.current = 0;
         setSuccess(labels[action] ?? "Done ✓");
+        if (action === "break_in") {
+          // A warning, never a refusal (owner, 2026-12-08): say how many were
+          // already on break here when the branch has a cap.
+          const cw = (verJson as { concurrency_warning?: { already_on_break: number; cap: number } | null })?.concurrency_warning;
+          if (cw) {
+            setSuccess(`Break started ✓ — ${cw.already_on_break} already on break here (limit ${cw.cap}). Your manager can see this.`);
+          }
+        }
         if (action === "checkout") {
           setVisitPickerOpen(false);
           // Show Probation bonus banner (2,000 PHP)
@@ -880,6 +894,13 @@ export default function AttendancePage() {
   const isCheckedOut = !!session?.check_out_at;
   const activeBreak = breaks.find((b) => b.break_in_at && !b.break_out_at) ?? null;
   const isOnBreak = !!activeBreak;
+  // Stable, or the return panel would reload its status on every render.
+  const onRequestReturn = useCallback(() => { void doAction("break_return_request"); }, [doAction]);
+  const onReturnConfirmed = useCallback((by: string | null | undefined) => {
+    setSuccess(`Return confirmed${by ? ` by ${by}` : ""} ✓`);
+    if (breakReminderRef.current) { clearTimeout(breakReminderRef.current); breakReminderRef.current = null; }
+    void fetchToday({ silent: true });
+  }, [fetchToday]);
 
   // Re-schedule break reminder on page load if a break is already active
   useEffect(() => {
@@ -1967,16 +1988,25 @@ export default function AttendancePage() {
                 </div>
               )}
 
-              {/* Break In / Break Out button */}
-              {isOnBreak ? (
-                <button
-                  onClick={() => void doAction("break_out")}
-                  disabled={busy}
-                  className="w-full rounded-xl bg-amber-600 py-3.5 text-base font-bold text-white disabled:opacity-30 hover:bg-amber-500 transition-colors flex items-center justify-center gap-2"
+              {/* Break In / Break Out button. At a branch that confirms the
+                  return in person, the panel replaces Break Out with a QR. */}
+              {isOnBreak && activeBreak ? (
+                <BreakReturnPanel
+                  breakId={activeBreak.id}
+                  requestedAt={activeBreak.return_requested_at}
+                  busy={busy}
+                  onRequest={onRequestReturn}
+                  onClosed={onReturnConfirmed}
                 >
-                  <Square size={16} fill="currentColor" />
-                  {busy ? "Authenticating..." : "Break Out (Return to Work)"}
-                </button>
+                  <button
+                    onClick={() => void doAction("break_out")}
+                    disabled={busy}
+                    className="w-full rounded-xl bg-amber-600 py-3.5 text-base font-bold text-white disabled:opacity-30 hover:bg-amber-500 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Square size={16} fill="currentColor" />
+                    {busy ? "Authenticating..." : "Break Out (Return to Work)"}
+                  </button>
+                </BreakReturnPanel>
               ) : (
                 <div className="space-y-1.5">
                   <button
