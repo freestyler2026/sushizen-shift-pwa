@@ -60,7 +60,11 @@ const STATE_STYLE: Record<State, { chip: string; label: string }> = {
   pending: { chip: "border-sky-400/50 bg-sky-500/15 text-sky-100", label: "waiting for PIC" },
 };
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const hm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—");
+// Times in the branch's own city, not the viewer's: HQ reads Manila from Dubai.
+const CITY_TZ: Record<string, string> = { manila: "Asia/Manila", dubai: "Asia/Dubai" };
+let viewTz = "Asia/Manila";
+const hm = (iso: string | null) =>
+  (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: viewTz }) : "—");
 const EVENT_LABEL: Record<string, string> = {
   outside: "Return pressed outside the store", alert65: "Over Break alert", alert90: "Serious Over Break",
   concurrency: "Started a break over the branch's limit", resolved: "Closed by hand",
@@ -77,7 +81,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export default function BreakMonitorPage() {
   const [tab, setTab] = useState<"live" | "history" | "settings">("live");
-  const [city, setCity] = useState<string>(() => (getAuth()?.city === "dubai" ? "dubai" : "manila"));
+  // Manila first (owner, 2026-12-08). A constant, not the signed-in city: read
+  // from the browser it differs from the server render (React #418).
+  const [city, setCity] = useState<string>("manila");
+  viewTz = CITY_TZ[city] || "Asia/Manila";
   const [alertsMsg, setAlertsMsg] = useState("");
   return (
     <div className="min-h-screen bg-gradient-to-br from-zinc-950 via-zinc-900 to-zinc-950 p-4 md:p-8">
@@ -255,7 +262,7 @@ function EventList({ rows }: { rows: EventRow[] }) {
     <ul className="mt-3 space-y-1.5">
       {rows.map((e) => (
         <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 text-xs">
-          <span className="tabular-nums text-zinc-500">{new Date(e.created_at).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+          <span className="tabular-nums text-zinc-500">{new Date(e.created_at).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: viewTz })}</span>
           <span className="text-zinc-200">{e.staff_name}</span>
           <span className="text-zinc-500">{e.branch_code}</span>
           <span className={e.kind === "outside" || e.kind === "alert90" ? "text-red-300" : "text-amber-300"}>{EVENT_LABEL[e.kind] || e.kind}</span>
