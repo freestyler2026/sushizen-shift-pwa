@@ -18,6 +18,7 @@ const ok = (b: unknown) => Promise.resolve({ ok: true, status: 200, json: () => 
 
 const LIVE = {
   ok: true, now: "2026-12-08T06:00:00Z", shift_date: "2026-12-08", can_resolve: true, can_edit_settings: true,
+  alerts_last_checked: "2026-12-08T05:59:30Z", alerts_error: null,
   rules: { tolerance_min: 5, grace_min: 10, serious_over_min: 30 },
   branches: [
     { branch_code: "PAR", on_shift: 9, cap: 2, over_cap: true, approval_required: true, on_break_count: 3, on_break: [
@@ -68,6 +69,8 @@ describe("Break Monitor", () => {
     expect(within(screen.getByTestId("branch-TAFT")).getByText(/QR return not switched on/)).toBeTruthy();
     expect(screen.getByText("Dan")).toBeTruthy();
     expect(screen.getByText("+35")).toBeTruthy();
+    expect(screen.getByText(/alerts checked/)).toBeTruthy();
+    expect(screen.queryByTestId("alerts-stale")).toBeNull();
   });
 
   it("lets HR close a return nobody confirmed, with a reason", async () => {

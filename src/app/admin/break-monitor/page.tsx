@@ -40,6 +40,7 @@ interface EventRow {
 interface Live {
   now: string; shift_date: string; branches: Branch[]; overbreaks_today: OverRow[]; events: EventRow[];
   can_resolve: boolean; can_edit_settings: boolean;
+  alerts_last_checked?: string | null; alerts_error?: string | null;
   rules: { tolerance_min: number; grace_min: number; serious_over_min: number };
 }
 interface History { from: string; to: string; overbreaks: OverRow[]; repeat: { staff_name: string; times: number }[]; events: EventRow[] }
@@ -156,7 +157,18 @@ function LiveTab({ city }: { city: string }) {
       {data && (
         <>
           <div className="flex items-center justify-between text-[11px] text-zinc-500">
-            <span>Updated {hm(data.now)} · refreshes every 20 s</span>
+            <span>
+              Updated {hm(data.now)} · refreshes every 20 s ·{" "}
+              {(() => {
+                // The alerts run once a minute on the server. Say so when they
+                // have not, rather than let a quiet board look like a calm one.
+                const last = data.alerts_last_checked ? new Date(data.alerts_last_checked).getTime() : 0;
+                const stale = !last || new Date(data.now).getTime() - last > 3 * 60_000;
+                return stale
+                  ? <span data-testid="alerts-stale" className="text-red-300">alerts not running{data.alerts_error ? ` (${data.alerts_error})` : ""}</span>
+                  : <span>alerts checked {hm(data.alerts_last_checked ?? null)}</span>;
+              })()}
+            </span>
             <button type="button" onClick={() => void load()} className="flex items-center gap-1 hover:text-zinc-300"><RefreshCw className="h-3 w-3" />Refresh</button>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
