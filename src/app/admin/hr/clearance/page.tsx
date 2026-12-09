@@ -1202,7 +1202,8 @@ function FinalPaySection({ c, onUpdated }: { c: ClearanceCase; onUpdated: (updat
                 {fmt(c.fp_deduction_property, c.fp_currency)}
               </p>
             </div>
-            {(isSalaryHidden(c.fp_deduction_13th_released) || (c.fp_deduction_13th_released || 0) !== 0) && (
+            {/* null = masked for this account; undefined = not sent (no 13th month here). */}
+            {(c.fp_deduction_13th_released === null || (c.fp_deduction_13th_released || 0) !== 0) && (
               <div className="mt-2 flex items-baseline justify-between gap-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
                 <div>
                   <p className={T_LABEL}>13th month already paid through payroll</p>
