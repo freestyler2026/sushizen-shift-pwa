@@ -3906,7 +3906,7 @@ function AddApplicantModal({
               ]}
             />
             <p className={`${T_CAPTION} mt-1`}>
-              The same six the job post lists and the applicant sees on the form.
+              The same roles the job post lists and the applicant sees on the form.
               This is what makes &ldquo;how many applied for kitchen&rdquo; answerable.
             </p>
           </div>
