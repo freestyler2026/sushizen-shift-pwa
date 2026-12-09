@@ -3699,7 +3699,6 @@ const POSITION_GROUPS: { key: string; label: string }[] = [
   { key: "driver", label: "Driver" },
   { key: "admin_leasing", label: "Admin and Leasing Assistant" },
   { key: "accounting_ap_ar", label: "Accounting Officer – Accounts Payable and Receivable" },
-  { key: "finance_accounting", label: "Finance and Accounting Officer" },
   { key: "inventory_procurement", label: "Inventory and Procurement Officer" },
   { key: "hr_assistant", label: "HR Assistant" },
   // Applications before 9 Dec 2026, when the office roles were one choice.

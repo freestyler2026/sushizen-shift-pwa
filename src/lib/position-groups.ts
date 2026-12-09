@@ -10,7 +10,6 @@ export const POSITION_GROUP_LABEL: Record<string, string> = {
   driver: "Driver",
   admin_leasing: "Admin and Leasing Assistant",
   accounting_ap_ar: "Accounting Officer – AP and AR",
-  finance_accounting: "Finance and Accounting Officer",
   inventory_procurement: "Inventory and Procurement Officer",
   hr_assistant: "HR Assistant",
   back_office: "Office staff",

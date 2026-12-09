@@ -77,7 +77,6 @@ const T = {
       driver: "Driver",
       admin_leasing: "Admin and Leasing Assistant",
       accounting_ap_ar: "Accounting Officer – Accounts Payable and Receivable",
-      finance_accounting: "Finance and Accounting Officer",
       inventory_procurement: "Inventory and Procurement Officer",
       hr_assistant: "HR Assistant",
     } as Record<string, string>,
@@ -146,7 +145,6 @@ const T = {
       driver: "Driver",
       admin_leasing: "Admin and Leasing Assistant",
       accounting_ap_ar: "Accounting Officer – Accounts Payable and Receivable",
-      finance_accounting: "Finance and Accounting Officer",
       inventory_procurement: "Inventory and Procurement Officer",
       hr_assistant: "HR Assistant",
     } as Record<string, string>,
@@ -173,8 +171,7 @@ const T = {
 // longer offered; applications that chose it keep it (db_public_apply.py).
 const POSITION_GROUPS: { group: "kitchen" | "office"; keys: string[] }[] = [
   { group: "kitchen", keys: ["pic", "head_chef", "kitchen", "kitchen_helper", "cashier", "driver"] },
-  { group: "office", keys: ["admin_leasing", "accounting_ap_ar", "finance_accounting",
-                            "inventory_procurement", "hr_assistant"] },
+  { group: "office", keys: ["admin_leasing", "accounting_ap_ar", "inventory_procurement", "hr_assistant"] },
 ];
 // Every option says where it is. "Central Kitchen" and "Office" name no city,
 // and an applicant who picks one and then finds out it is an hour away has been
