@@ -77,6 +77,9 @@ type ClearanceCase = {
   fp_deduction_other_label: string;
   /** Unreturned uniforms / keys / devices, from the clearance items (2026-11-22). */
   fp_deduction_property?: number | null;
+  // The 13th month already paid through the payroll (released in December, plus
+  // any settlement since). Filled in by the server, not typed (owner, 2026-12-09).
+  fp_deduction_13th_released?: number | null;
   staff_name?: string;
   opened_automatically?: boolean;
   fp_total: number | null;
@@ -1066,7 +1069,7 @@ function FinalPaySection({ c, onUpdated }: { c: ClearanceCase; onUpdated: (updat
   // Every component null ⇒ the figure is masked, not zero.
   const earningParts = [fp.fp_basic_pay, fp.fp_prorated_13th, fp.fp_leave_conversion, fp.fp_separation_pay, fp.fp_allowance, fp.fp_other_earnings];
   // The property deduction is not typed here: it follows the clearance items.
-  const deductionParts = [fp.fp_deduction_statutory, fp.fp_deduction_loans, fp.fp_deduction_other, c.fp_deduction_property];
+  const deductionParts = [fp.fp_deduction_statutory, fp.fp_deduction_loans, fp.fp_deduction_other, c.fp_deduction_property, c.fp_deduction_13th_released];
   const totalEarnings = earningParts.every(isSalaryHidden) ? null : earningParts.reduce<number>((s, v) => s + (v || 0), 0);
   const totalDeductions = deductionParts.every(isSalaryHidden) ? null : deductionParts.reduce<number>((s, v) => s + (v || 0), 0);
   const netPay = totalEarnings === null && totalDeductions === null ? null : (totalEarnings || 0) - (totalDeductions || 0);
@@ -1199,6 +1202,20 @@ function FinalPaySection({ c, onUpdated }: { c: ClearanceCase; onUpdated: (updat
                 {fmt(c.fp_deduction_property, c.fp_currency)}
               </p>
             </div>
+            {(isSalaryHidden(c.fp_deduction_13th_released) || (c.fp_deduction_13th_released || 0) !== 0) && (
+              <div className="mt-2 flex items-baseline justify-between gap-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                <div>
+                  <p className={T_LABEL}>13th month already paid through payroll</p>
+                  <p className={T_CAPTION}>
+                    Released in December, plus any settlement on a payslip since. Enter the year&apos;s full 13th month
+                    under Prorated 13th month — this comes off it. Not typed here.
+                  </p>
+                </div>
+                <p className="tabular-nums text-rose-300 font-semibold" data-testid="thirteenth-released">
+                  {fmt(c.fp_deduction_13th_released, c.fp_currency)}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className={DIVIDER} />
