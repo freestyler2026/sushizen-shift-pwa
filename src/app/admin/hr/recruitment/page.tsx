@@ -2109,7 +2109,8 @@ function DetailPanel({
                     ["Where did you work last?", applicant.last_employer],
                     ["What was your position there?", applicant.last_position],
                     ["How long were you there?", applicant.last_duration],
-                    ["Experience in food service",
+                    // Asked as "Experience in food service" until 9 Dec 2026.
+                    ["Relevant work experience",
                       applicant.experience_level
                         ? EXPERIENCE_LABEL[applicant.experience_level] || applicant.experience_level
                         : ""],
@@ -3690,12 +3691,20 @@ const OTHER_POSITION = "__other";
  *  answer. The free text stays for the exact wording of a requisition; this
  *  puts every applicant into one of six countable buckets as well. */
 const POSITION_GROUPS: { key: string; label: string }[] = [
-  { key: "pic", label: "Store Manager / Person in charge" },
+  { key: "pic", label: "Store Manager / Person in Charge" },
   { key: "head_chef", label: "Head Chef / Chef de Partie" },
   { key: "kitchen", label: "Cook / Assistant Cook" },
+  { key: "kitchen_helper", label: "Kitchen Helper" },
   { key: "cashier", label: "Cashier" },
   { key: "driver", label: "Driver" },
-  { key: "back_office", label: "Office staff" },
+  { key: "admin_leasing", label: "Admin and Leasing Assistant" },
+  { key: "accounting_ap_ar", label: "Accounting Officer – Accounts Payable and Receivable" },
+  { key: "finance_accounting", label: "Finance and Accounting Officer" },
+  { key: "inventory_procurement", label: "Inventory and Procurement Officer" },
+  { key: "hr_assistant", label: "HR Assistant" },
+  { key: "recruitment_assistant", label: "Recruitment Assistant" },
+  // Applications before 9 Dec 2026, when the office roles were one choice.
+  { key: "back_office", label: "Office staff (before Dec 2026)" },
 ];
 
 /** One field for "what are they applying for", instead of two.

@@ -49,7 +49,7 @@ function fillTheForm() {
   // they are told apart by their accessible name rather than by position.
   chooseValueByName("What work are you applying for?", "kitchen");
   chooseValueByName("Which branch do you prefer?", "TAFT");
-  chooseValueByName("Experience in food service", "1_3y");
+  chooseValueByName("Relevant work experience", "1_3y");
   fireEvent.click(screen.getByText("This is my first job"));
 }
 

@@ -30,7 +30,7 @@ const BLOCKED_LABEL: Record<string, string> = {
   phone: "Mobile number",
   position_group: "What work are you applying for?",
   branch: "Which branch do you prefer?",
-  experience_level: "Experience in food service",
+  experience_level: "Relevant work experience",
   facebook_url: "Facebook profile link",
   last_employer: "Where did you work last?",
   last_position: "What was your position there?",

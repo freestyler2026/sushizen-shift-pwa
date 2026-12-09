@@ -37,7 +37,7 @@ describe("public application form — the mark matches the rule", () => {
     await screen.findByText(/Work at Sushi ZEN/i);
     const marked = markedFields();
     for (const label of ["Full name", "Mobile number", "What work are you applying for?",
-                         "Which branch do you prefer?", "Experience in food service",
+                         "Which branch do you prefer?", "Relevant work experience",
                          "Where did you work last?", "What was your position there?",
                          "Your CV"]) {
       expect(marked.some((m) => m.startsWith(label.replace(/\?$/, "")))).toBe(true);

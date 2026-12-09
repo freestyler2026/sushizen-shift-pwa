@@ -32,7 +32,7 @@ const T = {
     phoneHelp: "We will contact you on this number.",
     position: "What work are you applying for?",
     branch: "Which branch do you prefer?",
-    experience: "Experience in food service",
+    experience: "Relevant work experience",
     lastEmployer: "Where did you work last?",
     lastEmployerHint: "The company name, as it is written",
     firstJob: "This is my first job",
@@ -69,13 +69,20 @@ const T = {
     errNetwork: "Could not send. Check your connection and try again.",
     errBusy: "Too many applications from this connection. Please try later, or message us on Facebook.",
     positions: {
-      pic: "Store Manager / Person in charge",
+      pic: "Store Manager / Person in Charge",
       head_chef: "Head Chef / Chef de Partie",
       kitchen: "Cook / Assistant Cook",
+      kitchen_helper: "Kitchen Helper",
       cashier: "Cashier",
       driver: "Driver",
-      back_office: "Office staff",
+      admin_leasing: "Admin and Leasing Assistant",
+      accounting_ap_ar: "Accounting Officer – Accounts Payable and Receivable",
+      finance_accounting: "Finance and Accounting Officer",
+      inventory_procurement: "Inventory and Procurement Officer",
+      hr_assistant: "HR Assistant",
+      recruitment_assistant: "Recruitment Assistant",
     } as Record<string, string>,
+    positionGroups: { kitchen: "Kitchen & Restaurant", office: "Office & Administration" } as Record<string, string>,
     experiences: {
       none: "None", under_1y: "Less than 1 year",
       "1_3y": "1 to 3 years", over_3y: "More than 3 years",
@@ -93,7 +100,7 @@ const T = {
     phoneHelp: "Dito ka namin kokontakin.",
     position: "Anong trabaho ang inaaplayan mo?",
     branch: "Aling branch ang gusto mo?",
-    experience: "Karanasan sa food service",
+    experience: "Kaugnay na karanasan sa trabaho",
     lastEmployer: "Saan ka huling nagtrabaho?",
     lastEmployerHint: "Ang pangalan ng kompanya, kung paano ito nakasulat",
     firstJob: "Ito ang una kong trabaho",
@@ -129,14 +136,23 @@ const T = {
     starMeans: "Kailangan ito bago makapagpadala. Opsyonal ang lahat ng iba.",
     errNetwork: "Hindi naipadala. Pakicheck ang koneksyon at subukan ulit.",
     errBusy: "Masyadong maraming aplikasyon mula sa koneksyong ito. Subukan mamaya, o mag-message sa Facebook.",
+    // Job titles stay in English: that is how they are posted and how
+    // applicants search for them.
     positions: {
-      pic: "Store Manager / Person in charge",
+      pic: "Store Manager / Person in Charge",
       head_chef: "Head Chef / Chef de Partie",
       kitchen: "Cook / Assistant Cook",
+      kitchen_helper: "Kitchen Helper",
       cashier: "Cashier",
       driver: "Driver",
-      back_office: "Opisina",
+      admin_leasing: "Admin and Leasing Assistant",
+      accounting_ap_ar: "Accounting Officer – Accounts Payable and Receivable",
+      finance_accounting: "Finance and Accounting Officer",
+      inventory_procurement: "Inventory and Procurement Officer",
+      hr_assistant: "HR Assistant",
+      recruitment_assistant: "Recruitment Assistant",
     } as Record<string, string>,
+    positionGroups: { kitchen: "Kusina at Restaurant", office: "Opisina at Administrasyon" } as Record<string, string>,
     experiences: {
       none: "Wala", under_1y: "Wala pang 1 taon",
       "1_3y": "1 hanggang 3 taon", over_3y: "Higit 3 taon",
@@ -153,7 +169,15 @@ const T = {
 // in step: an applicant who read "Head Chef / Chef de Partie" on Facebook and
 // then cannot find it here picks Kitchen, and the application becomes
 // indistinguishable from an assistant cook's.
-const POSITIONS = ["pic", "head_chef", "kitchen", "cashier", "driver", "back_office"];
+//
+// 2026-12-09 (Manila hiring reopened): "Office staff" became the six office
+// roles the post lists, under two headings as in the post. `back_office` is no
+// longer offered; applications that chose it keep it (db_public_apply.py).
+const POSITION_GROUPS: { group: "kitchen" | "office"; keys: string[] }[] = [
+  { group: "kitchen", keys: ["pic", "head_chef", "kitchen", "kitchen_helper", "cashier", "driver"] },
+  { group: "office", keys: ["admin_leasing", "accounting_ap_ar", "finance_accounting",
+                            "inventory_procurement", "hr_assistant", "recruitment_assistant"] },
+];
 // Every option says where it is. "Central Kitchen" and "Office" name no city,
 // and an applicant who picks one and then finds out it is an hour away has been
 // wasted -- which is what the store asked us to fix.
@@ -244,9 +268,10 @@ export default function ApplyPage() {
   const [apps, setApps] = useState<string[]>([]);
   const [bad, setBad] = useState<string[]>([]);
   // Whether we ask for a former employer. Driven by an explicit "first job"
-  // tick, not by the experience dropdown: that one asks about **food service**,
-  // so somebody who spent two years in retail would answer "None" and skip the
-  // employer we actually want. Drives both the * and the validation, so the
+  // tick, not by the experience dropdown: that one asked about **food service**
+  // until Dec 2026 (now "relevant" experience, for the office roles too), and
+  // somebody whose two years were in another line would answer "None" and skip
+  // the employer we actually want. Drives both the * and the validation, so the
   // mark and the rule cannot disagree.
   const [firstJob, setFirstJob] = useState(false);
   const needsLastJob = !firstJob;
@@ -513,7 +538,12 @@ export default function ApplyPage() {
             aria-label={t.position}
             options={[
               { value: "", label: t.choose },
-              ...POSITIONS.map((p) => ({ value: p, label: t.positions[p] })),
+              // The headings cannot be picked; they only sort the list the way
+              // the post does.
+              ...POSITION_GROUPS.flatMap((g) => [
+                { value: `__${g.group}`, label: `— ${t.positionGroups[g.group]} —`, disabled: true },
+                ...g.keys.map((p) => ({ value: p, label: t.positions[p] })),
+              ]),
             ]}
           />
         </div>
