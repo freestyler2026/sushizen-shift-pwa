@@ -3702,7 +3702,6 @@ const POSITION_GROUPS: { key: string; label: string }[] = [
   { key: "finance_accounting", label: "Finance and Accounting Officer" },
   { key: "inventory_procurement", label: "Inventory and Procurement Officer" },
   { key: "hr_assistant", label: "HR Assistant" },
-  { key: "recruitment_assistant", label: "Recruitment Assistant" },
   // Applications before 9 Dec 2026, when the office roles were one choice.
   { key: "back_office", label: "Office staff (before Dec 2026)" },
 ];

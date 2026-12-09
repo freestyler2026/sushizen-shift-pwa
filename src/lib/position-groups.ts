@@ -13,7 +13,6 @@ export const POSITION_GROUP_LABEL: Record<string, string> = {
   finance_accounting: "Finance and Accounting Officer",
   inventory_procurement: "Inventory and Procurement Officer",
   hr_assistant: "HR Assistant",
-  recruitment_assistant: "Recruitment Assistant",
   back_office: "Office staff",
 };
 

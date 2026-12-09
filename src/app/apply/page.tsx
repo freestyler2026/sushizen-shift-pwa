@@ -80,7 +80,6 @@ const T = {
       finance_accounting: "Finance and Accounting Officer",
       inventory_procurement: "Inventory and Procurement Officer",
       hr_assistant: "HR Assistant",
-      recruitment_assistant: "Recruitment Assistant",
     } as Record<string, string>,
     positionGroups: { kitchen: "Kitchen & Restaurant", office: "Office & Administration" } as Record<string, string>,
     experiences: {
@@ -150,7 +149,6 @@ const T = {
       finance_accounting: "Finance and Accounting Officer",
       inventory_procurement: "Inventory and Procurement Officer",
       hr_assistant: "HR Assistant",
-      recruitment_assistant: "Recruitment Assistant",
     } as Record<string, string>,
     positionGroups: { kitchen: "Kusina at Restaurant", office: "Opisina at Administrasyon" } as Record<string, string>,
     experiences: {
@@ -176,7 +174,7 @@ const T = {
 const POSITION_GROUPS: { group: "kitchen" | "office"; keys: string[] }[] = [
   { group: "kitchen", keys: ["pic", "head_chef", "kitchen", "kitchen_helper", "cashier", "driver"] },
   { group: "office", keys: ["admin_leasing", "accounting_ap_ar", "finance_accounting",
-                            "inventory_procurement", "hr_assistant", "recruitment_assistant"] },
+                            "inventory_procurement", "hr_assistant"] },
 ];
 // Every option says where it is. "Central Kitchen" and "Office" name no city,
 // and an applicant who picks one and then finds out it is an hour away has been
