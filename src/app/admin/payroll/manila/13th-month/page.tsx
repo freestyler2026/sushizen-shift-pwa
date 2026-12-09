@@ -77,7 +77,6 @@ export default function ThirteenthMonthPage() {
   const all = data?.rows || [];
   const hidden = rows.some((r) => isSalaryHidden(r.thirteenth_month_to_pay ?? r.thirteenth_month));
   const total = hidden ? null : rows.reduce((s, r) => s + ((r.payout ? r.payout.amount : r.thirteenth_month_to_pay) || 0), 0);
-  const withoutImport = all.filter((r) => r.imported_cutoffs === 0).length;
   const unreleased = all.filter((r) => r.unreleased_cutoffs > 0).length;
   const missing = all.filter((r) => r.payable && !r.payout && (r.missing_cutoffs?.length || 0) > 0).length;
   const ready = all.filter((r) => r.payable && !r.payout?.released_at && !(r.missing_cutoffs?.length)).length;
@@ -174,11 +173,18 @@ export default function ThirteenthMonthPage() {
           Lock the amounts after the Nov 26 – Dec 10 payroll is computed.
         </p>
       )}
+      {/* Only the people who cannot be locked. Counting everyone with no old
+          payslip also counted the ones hired after the OS started and 7CZ staff,
+          who need none -- 43 on a day when 6 were actually short. */}
       {data?.first_os_period && (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-          The OS payroll starts at {data.first_os_period}. Cut-offs before it come from the old payslips once they are imported
-          {withoutImport > 0 && year <= Number(data.first_os_period.slice(0, 4)) ? ` — ${withoutImport} employee${withoutImport === 1 ? " has" : "s have"} none imported for ${year} yet` : ""}.
-          {missing > 0 && ` ${missing} employee${missing === 1 ? "" : "s"} cannot be locked until the missing cut-offs are there.`}
+        <p data-testid="old-payslips-note"
+          className={`rounded-lg border px-3 py-2 text-xs ${missing > 0
+            ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+            : "border-white/10 bg-white/[0.03] text-slate-400"}`}>
+          The OS payroll starts at {data.first_os_period}. Cut-offs before it come from the old payslips.
+          {missing > 0
+            ? ` ${missing} employee${missing === 1 ? "" : "s"} cannot be locked until a missing cut-off or hire date is filled in — open the row to see which.`
+            : ""}
         </p>
       )}
       {unreleased > 0 && (

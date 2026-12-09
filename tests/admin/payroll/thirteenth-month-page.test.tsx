@@ -63,6 +63,10 @@ describe("13th Month", () => {
     expect(within(screen.getByTestId("row-Ben")).getByText("2 cut-offs missing")).toBeTruthy();
     expect(within(screen.getByTestId("row-Cy")).getByText(/paid through the clearance/)).toBeTruthy();
     expect(screen.getByTestId("assumed-note").textContent).toMatch(/Dec 11 – Dec 25 is not computed yet/);
+    // Only Ben is short; nobody is counted for having no old payslip as such.
+    const note = screen.getByTestId("old-payslips-note").textContent || "";
+    expect(note).toMatch(/1 employee cannot be locked until a missing cut-off or hire date is filled in/);
+    expect(note).not.toMatch(/none imported/);
     fireEvent.click(ana);
     expect(screen.getByText("assumed — half the monthly basic")).toBeTruthy();
     expect(within(ana).getByText(/1 with no OS payroll/)).toBeTruthy();
