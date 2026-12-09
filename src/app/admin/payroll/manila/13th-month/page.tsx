@@ -30,6 +30,8 @@ type Row = {
   os_cutoffs: number; imported_cutoffs: number; unpaid_cutoffs: number; unreleased_cutoffs: number; salary_hidden?: boolean;
   assumed_cutoffs?: Cutoff[]; basic_assumed?: number | null; thirteenth_month_to_pay?: number | null;
   payable?: boolean; not_payable_reason?: string; missing_cutoffs?: string[]; payout?: Payout | null;
+  // Cut-offs since the OS with no run: counted as nothing paid, shown for HR to check.
+  no_run_cutoffs?: string[]; assumed_note?: string;
 };
 type Report = {
   year: number; rows: Row[]; first_os_period: string | null;
@@ -118,6 +120,8 @@ export default function ThirteenthMonthPage() {
       "Locked amount": r.payout?.amount ?? "",
       "Released on": r.payout?.released_at ? r.payout.released_at.slice(0, 10) : "",
       "Missing cut-offs": (r.missing_cutoffs || []).join(", "),
+      "No OS payroll (counted as zero)": (r.no_run_cutoffs || []).join(", "),
+      "Assumed note": r.assumed_note || "",
       "Cut-offs from OS": r.os_cutoffs, "Cut-offs from old payslips": r.imported_cutoffs,
     }));
     const detail = rows.flatMap((r) => [...r.cutoffs, ...(r.assumed_cutoffs || [])].map((c) => ({
@@ -228,6 +232,10 @@ export default function ThirteenthMonthPage() {
                     </td>
                     <td className={`px-3 py-2 text-xs ${st.tone}`}>
                       {st.text}
+                      {r.payable && (r.no_run_cutoffs?.length || 0) > 0 && (
+                        <span className="ml-2 text-amber-300">· {r.no_run_cutoffs!.length} with no OS payroll</span>
+                      )}
+                      {r.payable && r.assumed_note && <span className="ml-2 text-slate-400">· nothing assumed</span>}
                       {r.payout && !r.payout.released_at && (
                         <button onClick={(e) => { e.stopPropagation(); unlock(r.staff_name); }} disabled={busy}
                           className="ml-2 rounded border border-white/10 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/5">Unlock</button>
@@ -237,6 +245,18 @@ export default function ThirteenthMonthPage() {
                   {open.has(r.staff_name) && (r.missing_cutoffs?.length || 0) > 0 && (
                     <tr className="bg-amber-500/5 text-xs">
                       <td colSpan={8} className="py-1.5 pl-10 pr-3 text-amber-200">Missing: {r.missing_cutoffs!.join(", ")}</td>
+                    </tr>
+                  )}
+                  {open.has(r.staff_name) && (r.no_run_cutoffs?.length || 0) > 0 && (
+                    <tr className="bg-amber-500/5 text-xs">
+                      <td colSpan={8} className="py-1.5 pl-10 pr-3 text-amber-200">
+                        No OS payroll for {r.no_run_cutoffs!.join(", ")} — counted as nothing paid. Check against the payslips if they were paid another way.
+                      </td>
+                    </tr>
+                  )}
+                  {open.has(r.staff_name) && r.assumed_note && (
+                    <tr className="bg-white/[0.015] text-xs">
+                      <td colSpan={8} className="py-1.5 pl-10 pr-3 text-slate-400">{r.assumed_note}</td>
                     </tr>
                   )}
                   {open.has(r.staff_name) && lines.map((c) => (

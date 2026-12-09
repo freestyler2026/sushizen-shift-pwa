@@ -32,7 +32,8 @@ const REPORT = {
   actual_through: "2026-12-10", assumed_from: "2026-12-11", assumed_to: "2026-12-25",
   rows: [
     { ...base, staff_name: "Ana", assumed_cutoffs: [cut("Dec 11 to Dec 25", 10000, "assumed")], basic_assumed: 10000,
-      thirteenth_month_to_pay: 19958.33, payable: true, not_payable_reason: "", missing_cutoffs: [], payout: null },
+      thirteenth_month_to_pay: 19958.33, payable: true, not_payable_reason: "", missing_cutoffs: [], payout: null,
+      no_run_cutoffs: ["Sep 26 to Oct 10"], assumed_note: "" },
     { ...base, staff_name: "Ben", imported_cutoffs: 0, assumed_cutoffs: [], basic_assumed: 9000, thirteenth_month_to_pay: 9000,
       payable: true, not_payable_reason: "", missing_cutoffs: ["Dec 26 to Jan 10", "Jan 11 to Jan 25"], payout: null },
     { ...base, staff_name: "Cy", assumed_cutoffs: [], basic_assumed: 0, thirteenth_month_to_pay: 0, payable: false,
@@ -64,6 +65,8 @@ describe("13th Month", () => {
     expect(screen.getByTestId("assumed-note").textContent).toMatch(/Dec 11 – Dec 25 is not computed yet/);
     fireEvent.click(ana);
     expect(screen.getByText("assumed — half the monthly basic")).toBeTruthy();
+    expect(within(ana).getByText(/1 with no OS payroll/)).toBeTruthy();
+    expect(screen.getByText(/No OS payroll for Sep 26 to Oct 10/)).toBeTruthy();
   });
 
   it("locks the amounts and lists who was not locked", async () => {
