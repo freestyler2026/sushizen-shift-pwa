@@ -8,6 +8,7 @@ import {
 } from "@/lib/ui-tokens";
 import { downloadIcs } from "@/lib/interview-ics";
 import OutcomeRecorder from "@/components/hr/OutcomeRecorder";
+import { positionGroupLabel } from "@/lib/position-groups";
 
 /**
  * What the interviewer opens on the day.
@@ -152,7 +153,7 @@ function Line({
           </span>
           <span className="font-semibold text-white">{row.full_name}</span>
           <span className={T_CAPTION}>
-            {row.position_group || row.position_applied || "—"}
+            {(row.position_group ? positionGroupLabel(row.position_group) : "") || row.position_applied || "—"}
             {row.experience_level ? ` · ${row.experience_level}` : ""}
           </span>
           {/* The one thing the interviewer has to decide before dialling. */}
