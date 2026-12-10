@@ -748,7 +748,7 @@ export default function NteMonitorPage() {
                             <tr className="border-b border-white/5">
                               <td colSpan={7} className="px-4 pb-4 pt-1">
                                 {/* Stays in view when the table scrolls sideways on a phone. */}
-                                <div className="sticky left-0 max-w-[calc(100vw-5rem)] space-y-3">
+                                <div className="sticky left-0 max-w-[calc(100vw-7.5rem)] space-y-3">
                                 <p className={`${T_CAPTION} whitespace-pre-wrap`}>
                                   {c.violation_code ? `${c.violation_code} · ` : ""}
                                   {c.reason || "No reason on file."}
