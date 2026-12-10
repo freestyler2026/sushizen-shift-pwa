@@ -6,7 +6,9 @@ import VoiceScreening from "@/components/apply/VoiceScreening";
 import ApplicantContact from "@/components/apply/ApplicantContact";
 
 /**
- * Where an invite link lands.
+ * Where a CV request link lands. Since 2026-12-10 (owner) the recorded voice
+ * interview is withdrawn and the API marks every link CV-only, so the recorder
+ * below only ever shows its CV step.
  *
  * Applicants who chose to record later, and the ones already in the pipeline
  * from before the form existed, get here from a message rather than from
@@ -24,10 +26,10 @@ const T = {
   en: {
     expiredTitle: "This link has expired",
     expiredBody:
-      "Voice interview links stop working after a couple of weeks. Reply to the message Sushi ZEN sent you and ask for a new one — your application is still on file.",
+      "Links stop working after a couple of weeks. Reply to the message Sushi ZEN sent you and ask for a new one — your application is still on file.",
     offTitle: "Not available right now",
     offBody:
-      "The voice interview is not open at the moment. Nothing is wrong with your application. Reply to the message Sushi ZEN sent you.",
+      "This page is not open at the moment. Nothing is wrong with your application. Reply to the message Sushi ZEN sent you.",
     errTitle: "Could not load",
     errBody: "Check your connection and open the link again.",
     retry: "Try again",
@@ -35,10 +37,10 @@ const T = {
   tl: {
     expiredTitle: "Expired na po ang link na ito",
     expiredBody:
-      "Ang mga link para sa voice interview ay tumitigil pagkatapos ng ilang linggo. I-reply lang po ang message na ipinadala ng Sushi ZEN at humingi ng bago — nasa amin pa rin ang application mo.",
+      "Tumitigil po ang mga link pagkatapos ng ilang linggo. I-reply lang po ang message na ipinadala ng Sushi ZEN at humingi ng bago — nasa amin pa rin ang application mo.",
     offTitle: "Hindi pa po available",
     offBody:
-      "Sarado po ang voice interview sa ngayon. Walang problema sa application mo. I-reply lang po ang message ng Sushi ZEN.",
+      "Sarado po ang page na ito sa ngayon. Walang problema sa application mo. I-reply lang po ang message ng Sushi ZEN.",
     errTitle: "Hindi ma-load",
     errBody: "Pakicheck ang koneksyon at buksan ulit ang link.",
     retry: "Subukan ulit",

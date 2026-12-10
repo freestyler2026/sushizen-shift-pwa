@@ -100,6 +100,8 @@ type Day = {
    *  published. Saying so beats presenting a guess as a roster. */
   assumed: boolean;
   unrecorded: number;
+  /** Public holiday name. No slots are offered and applicants cannot book. */
+  holiday?: string;
 };
 
 type Payload = {
@@ -410,7 +412,12 @@ export default function InterviewCalendar({ onOpenInterview }: {
                   </div>
                 )}
 
-                {!has && !day.is_past && (
+                {day.holiday && (
+                  <div className="mt-0.5 truncate text-[10px] leading-4 text-rose-300/80" title={`${day.holiday} — public holiday, no interviews`}>
+                    {day.holiday}
+                  </div>
+                )}
+                {!has && !day.is_past && !day.holiday && (
                   <div className="mt-0.5 text-[10px] text-zinc-500">
                     {day.open_slots > 0
                       ? `${day.open_slots} free${day.assumed ? "*" : ""}`
@@ -501,6 +508,8 @@ export default function InterviewCalendar({ onOpenInterview }: {
             <p className={`${T_CAPTION} mt-2`}>
               {selected.is_past
                 ? "No interviews that day."
+                : selected.holiday
+                ? `${selected.holiday} is a public holiday — no slots are offered and applicants cannot book.`
                 : selected.open_slots > 0
                 ? "Nothing booked. Applicants with a link can still take one of these slots."
                 : selected.is_today
