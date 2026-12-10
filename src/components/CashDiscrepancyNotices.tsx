@@ -126,7 +126,9 @@ export default function NteView() {
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || "Failed.");
-      setMsg({ ok: true, text: "NTE issued successfully." });
+      // Since 2026-12-11 this sends the draft to the NTE decision (Yusuke, Peter
+      // or the owner decide whether a notice goes out); it no longer stops here.
+      setMsg({ ok: true, text: "Sent to the NTE decision — follow it on NTE Cases." });
       load();
     } catch (e: any) { setMsg({ ok: false, text: e.message }); }
     finally { setBusy(null); }
@@ -284,7 +286,7 @@ export default function NteView() {
                 <button type="button" onClick={() => approve(nte.id)} disabled={busy === nte.id}
                   className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-violet-500/20 border border-violet-500/40 text-violet-300 hover:bg-violet-500/30 disabled:opacity-50">
                   {busy === nte.id ? <RefreshCw size={11} className="animate-spin" /> : <Send size={11} />}
-                  Approve & Issue
+                  Send to NTE decision
                 </button>
               )}
             </div>

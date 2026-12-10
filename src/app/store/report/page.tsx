@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Clock, FileText, Send, Siren } from "lucide-react";
-import { getAuth, getAuthHeaders } from "@/lib/auth";
+import { AlertTriangle, ArrowLeft, Clock, FileText, Send, Siren, UserX } from "lucide-react";
+import { getAuth, getAuthHeaders, hasPermission } from "@/lib/auth";
 import { GLASS_CARD, PRIMARY_BUTTON, T_PAGE_TITLE, T_CAPTION, T_BODY, T_LABEL } from "@/lib/ui-tokens";
 import SelectDark from "@/components/SelectDark";
 
@@ -43,6 +43,18 @@ function localNow(): string {
 
 export default function StoreReportPage() {
   const router = useRouter();
+  // Read in an effect: auth lives in localStorage, which the server render has not got.
+  const [canReportConduct, setCanReportConduct] = useState(false);
+  useEffect(() => {
+    const me = getAuth();
+    setCanReportConduct(
+      !!me &&
+        (["ADMIN", "HQ", "HR_MANAGER", "MANILA_MANAGEMENT", "MANILA_MANAGER"].includes(
+          String(me.role || "").toUpperCase()
+        ) ||
+          hasPermission("channel.admin.employee_cases.view", me))
+    );
+  }, []);
   const [door, setDoor] = useState<"" | "urgent">("");
   const [city, setCity] = useState("");
   const [branch, setBranch] = useState("");
@@ -166,6 +178,27 @@ export default function StoreReportPage() {
             </div>
           </div>
         </button>
+
+        {/* Conduct goes to the NTE flow, where the employee is named and the case
+            is followed to the end (owner, 2026-12-11). Only for people who can
+            open those pages: store managers, QC, HR and HQ. */}
+        {canReportConduct && (
+          <button
+            onClick={() => router.push("/admin/employee-cases?tab=request")}
+            className="w-full rounded-2xl border border-violet-500/30 bg-violet-500/10 p-5 text-left transition-colors hover:bg-violet-500/15"
+          >
+            <div className="flex items-center gap-3">
+              <UserX className="h-6 w-6 shrink-0 text-violet-300" />
+              <div>
+                <div className="font-semibold text-violet-100">A staff member&rsquo;s conduct</div>
+                <div className={T_CAPTION + " mt-1"}>
+                  Late, absent, rules not followed. Name the employee; HQ decides whether a
+                  notice goes out, and you can follow it on NTE Cases.
+                </div>
+              </div>
+            </div>
+          </button>
+        )}
 
         <div className={T_CAPTION + " pt-2 leading-relaxed"}>
           Not sure which? Use the first one. Reporting something that turns out to be minor

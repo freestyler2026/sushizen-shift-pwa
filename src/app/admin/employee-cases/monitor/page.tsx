@@ -36,7 +36,7 @@ import SelectDark from "@/components/SelectDark";
  *  backend works them out, this page only shows them.
  */
 
-type StageKey = "decide" | "issue" | "acknowledge" | "explain" | "close" | "approve" | "improve" | "review";
+type StageKey = "decide" | "issue" | "acknowledge" | "explain" | "close" | "approve" | "improve" | "review" | "formal";
 
 type Stage = {
   key: StageKey;
@@ -49,7 +49,7 @@ type Stage = {
 };
 
 type Case = {
-  kind: "request" | "notice";
+  kind: "request" | "notice" | "formal";
   id: string;
   request_id: string;
   nte_id: string;
@@ -89,6 +89,15 @@ type Case = {
     suspension_from: string | null;
   } | null;
   returned_note?: string;
+  // ⑥+ the formal (DOLE) case: in NTE v2, run on NTE Management
+  formal?: {
+    ir_id: string;
+    ir_ref: string | null;
+    case_id: string | null;
+    nte_ref: string | null;
+    status: string;
+    from_decision: boolean;
+  };
   // ⑦⑧ improvement period and the manager's review
   monitor?: {
     until: string | null;
@@ -139,6 +148,7 @@ type Monitor = {
   by_stage: Stage[];
   by_owner: Tally[];
   by_branch: Tally[];
+  cash_drafts?: { count: number; oldest: string | null } | null;
   cases: Case[];
   closed: Closed[];
 };
@@ -166,6 +176,7 @@ const DUE_RULE: Record<StageKey, (d: Record<StageKey, number>) => string> = {
   approve: (d) => `Due ${d.approve} business days after it is proposed`,
   improve: () => "The manager reviews it on the last day of the improvement period",
   review: (d) => `Due ${d.review} business days after the manager's review`,
+  formal: () => "Each formal step has its own legal deadline (NTE Management)",
 };
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -820,7 +831,18 @@ export default function NteMonitorPage() {
             last 30 days
           </p>
 
-          {/* The four stages — click one to list only its cases */}
+          {!!data.cash_drafts?.count && (
+            <Link
+              href="/admin/employee-cases?tab=cash"
+              className="block rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-200 hover:bg-amber-950/30"
+            >
+              {data.cash_drafts.count} cash discrepancy draft{data.cash_drafts.count === 1 ? "" : "s"} not yet sent to
+              a decision or dismissed{data.cash_drafts.oldest ? ` — oldest from ${fmt(data.cash_drafts.oldest)}` : ""}.
+              Sending one makes it a report here. <ChevronRight className="inline h-4 w-4" />
+            </Link>
+          )}
+
+          {/* The stages — click one to list only its cases */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {data.by_stage.map((s) => {
               const active = stageFilter === s.key;
@@ -995,6 +1017,24 @@ export default function NteMonitorPage() {
                                   {c.violation_code ? `${c.violation_code} · ` : ""}
                                   {c.reason || "No reason on file."}
                                 </p>
+                                {c.kind === "formal" && c.formal && (
+                                  <div className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3 text-sm text-white">
+                                    <p>
+                                      {c.formal.from_decision ? "Dismissal decided — " : "Formal case already in the system — "}
+                                      {c.formal.nte_ref || c.formal.ir_ref || "incident report"} is at{" "}
+                                      <span className="font-semibold">{c.formal.status.replace(/_/g, " ").toLowerCase()}</span>.
+                                    </p>
+                                    <p className={T_CAPTION}>
+                                      The hearing, the written decision and the notice of decision are done in NTE
+                                      Management. This case closes here when the formal case ends.
+                                    </p>
+                                    {all && (
+                                      <Link href="/admin/nte" className={`${SMALL_BUTTON} inline-block text-xs`}>
+                                        Open NTE Management
+                                      </Link>
+                                    )}
+                                  </div>
+                                )}
                                 {c.kind === "notice" && (
                                   <NoticeDetail
                                     c={c}
@@ -1024,7 +1064,7 @@ export default function NteMonitorPage() {
                                       </div>
                                     </div>
                                   )}
-                                  {all && (
+                                  {all && c.kind !== "formal" && (
                                     <Link
                                       href={`/admin/employee-cases?tab=${c.stage === "issue" ? "pending" : "history"}`}
                                       className={`${SMALL_BUTTON} text-xs`}
