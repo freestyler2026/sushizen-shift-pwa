@@ -77,6 +77,11 @@ type PerformanceReview = {
   score_rule_compliance: number;
   total_score: number;
   grade: string;
+  // NTE counts in the evaluation (owner, 2026-12-11): total_score is already
+  // net of nte_deduction; raw_total_score is the five scores added up.
+  nte_deduction?: number;
+  raw_total_score?: number;
+  nte_items?: { date: string; what: string; points: number }[];
   salary_increase_recommended: boolean;
   salary_increase_amount: number | null;
   strengths: string;
@@ -246,6 +251,17 @@ function ReviewDetailPanel({
               {review.total_score} <span className="text-sm text-neutral-500">/ 25</span>
             </p>
           </div>
+
+          {!!review.nte_deduction && (
+            <div className="rounded-xl border border-red-500/25 bg-red-950/15 p-3 space-y-1">
+              <p className="text-sm text-red-200">
+                Includes −{review.nte_deduction} for NTE decisions (scores add up to {review.raw_total_score})
+              </p>
+              {(review.nte_items || []).map((i, n) => (
+                <p key={n} className={T_CAPTION}>{i.date} · {i.what} · −{i.points}</p>
+              ))}
+            </div>
+          )}
 
           {/* Individual scores */}
           <div className={`${GLASS_CARD} p-4 space-y-3`}>
@@ -572,7 +588,35 @@ export default function HRPerformancePage() {
     form.score_teamwork +
     form.score_customer_service +
     form.score_rule_compliance;
-  const grade = computeGrade(totalScore);
+  // NTE decisions in the 180 days before the review come off the total
+  // (owner, 2026-12-11). The server applies the same rule to the saved review.
+  const [ntePoints, setNtePoints] = useState<{ date: string; what: string; points: number }[]>([]);
+  const [nteRules, setNteRules] = useState<{ window_days: number; cap: number; from: string } | null>(null);
+  useEffect(() => {
+    const name = form.staff_name.trim();
+    if (!name) { setNtePoints([]); return; }
+    const a = getAuth();
+    if (!a) return;
+    let off = false;
+    void fetch(`/api/admin/nte/employee-record?name=${encodeURIComponent(name)}&city=manila`, {
+      headers: getAuthHeaders(a) as Record<string, string>, cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!off && d) { setNtePoints(d.points || []); setNteRules(d.score_rules || null); } })
+      .catch(() => {});
+    return () => { off = true; };
+  }, [form.staff_name]);
+  const nteDeduction = (() => {
+    if (!nteRules || !form.review_date || form.review_date < nteRules.from) return 0;
+    const end = new Date(`${form.review_date}T00:00:00`);
+    const start = new Date(end.getTime() - nteRules.window_days * 86400000);
+    const sum = ntePoints
+      .filter((p) => { const d = new Date(`${p.date}T00:00:00`); return d > start && d <= end; })
+      .reduce((t, p) => t + p.points, 0);
+    return Math.min(sum, nteRules.cap);
+  })();
+  const netScore = totalScore > 0 ? Math.max(totalScore - nteDeduction, 0) : 0;
+  const grade = computeGrade(netScore);
 
   // ── Auth check ──
   useEffect(() => {
@@ -1049,6 +1093,9 @@ export default function HRPerformancePage() {
                 <div className="flex items-center gap-3">
                   <p className={`${totalScoreColor(rev.total_score)} text-sm font-semibold`}>
                     Score: {rev.total_score}/25
+                    {!!rev.nte_deduction && (
+                      <span className="ml-1 text-xs font-normal text-red-300">(−{rev.nte_deduction} NTE)</span>
+                    )}
                   </p>
                   <div className="flex items-center gap-0.5">
                     {[1, 2, 3, 4, 5].map((n) => (
@@ -1186,15 +1233,21 @@ export default function HRPerformancePage() {
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3">
               <span className={T_LABEL}>Total Score</span>
               <div className="flex items-center gap-3">
-                <span className={`text-2xl font-bold tabular-nums ${totalScoreColor(totalScore)}`}>
-                  {totalScore}
+                <span className={`text-2xl font-bold tabular-nums ${totalScoreColor(netScore)}`}>
+                  {netScore}
                   <span className="text-sm font-normal text-neutral-500"> / 25</span>
                 </span>
-                <span className={`text-sm font-semibold ${totalScoreColor(totalScore)}`}>
+                <span className={`text-sm font-semibold ${totalScoreColor(netScore)}`}>
                   — {grade}
                 </span>
               </div>
             </div>
+            {nteDeduction > 0 && (
+              <p className="text-xs text-red-300">
+                Includes −{nteDeduction} for NTE decisions in the {nteRules?.window_days} days before the review
+                (scores add up to {totalScore}).
+              </p>
+            )}
           </div>
 
           {/* Narrative */}

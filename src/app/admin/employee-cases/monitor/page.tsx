@@ -36,7 +36,7 @@ import SelectDark from "@/components/SelectDark";
  *  backend works them out, this page only shows them.
  */
 
-type StageKey = "decide" | "issue" | "acknowledge" | "explain" | "close" | "approve";
+type StageKey = "decide" | "issue" | "acknowledge" | "explain" | "close" | "approve" | "improve" | "review";
 
 type Stage = {
   key: StageKey;
@@ -89,9 +89,30 @@ type Case = {
     suspension_from: string | null;
   } | null;
   returned_note?: string;
+  // ⑦⑧ improvement period and the manager's review
+  monitor?: {
+    until: string | null;
+    days: number | null;
+    responsible: string;
+    targets: string;
+    round: number;
+    review_result: string;
+    review_label: string;
+    review_note: string;
+    review_by: string;
+    returned_note: string;
+  };
 };
 
-type Outcome = { key: string; label: string; hint: string; level: string; note_required: boolean };
+type Outcome = {
+  key: string;
+  label: string;
+  hint: string;
+  level: string;
+  note_required: boolean;
+  /** ⑦ "required" | "optional" | "" — whether an improvement period follows */
+  monitor: string;
+};
 
 type Closed = {
   kind: "request" | "notice";
@@ -129,6 +150,9 @@ type Config = {
   decisions: { key: string; label: string }[];
   outcomes: Outcome[];
   can_approve: string[];
+  default_monitor_days: number;
+  review_results: { key: string; label: string }[];
+  can_approve_review: boolean;
 };
 
 type Draft = { decision: string; assigned_to: string; note: string };
@@ -140,6 +164,8 @@ const DUE_RULE: Record<StageKey, (d: Record<StageKey, number>) => string> = {
   explain: (d) => `Due ${d.explain} business days after receipt`,
   close: (d) => `Due ${d.close} business days after the explanation (or once it is overdue)`,
   approve: (d) => `Due ${d.approve} business days after it is proposed`,
+  improve: () => "The manager reviews it on the last day of the improvement period",
+  review: (d) => `Due ${d.review} business days after the manager's review`,
 };
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -190,15 +216,23 @@ function LateBadge({ c }: { c: Case }) {
 function NoticeDetail({
   c,
   hr,
+  me,
   outcomes,
   canApprove,
+  reviewResults,
+  canApproveReview,
+  defaultDays,
   busy,
   post,
 }: {
   c: Case;
   hr: boolean;
+  me: string;
   outcomes: Outcome[];
   canApprove: string[];
+  reviewResults: { key: string; label: string }[];
+  canApproveReview: boolean;
+  defaultDays: number;
   busy: string;
   post: (path: string, body: object, done: string) => Promise<void>;
 }) {
@@ -210,11 +244,35 @@ function NoticeDetail({
   const [days, setDays] = useState("");
   const [from, setFrom] = useState("");
   const [backNote, setBackNote] = useState("");
+  // ⑦ improvement period set with the decision
+  const [mDays, setMDays] = useState(String(defaultDays || 7));
+  const [mWho, setMWho] = useState("");
+  const [mTargets, setMTargets] = useState("");
+  const [mSkip, setMSkip] = useState(false);
+  // ⑧ the manager's review
+  const [rResult, setRResult] = useState("");
+  const [rNote, setRNote] = useState("");
+  const [extend, setExtend] = useState("");
+  const [record, setRecord] = useState<EmployeeRecord | null>(null);
   const o = outcomes.find((x) => x.key === outcome);
+  const monitoring = !!o && (o.monitor === "required" || (o.monitor === "optional" && !mSkip));
   const ready =
     !!o &&
     (!o.note_required || !!detail.trim()) &&
-    (o.key !== "SUSPENSION" || (!!days && !!from));
+    (o.key !== "SUSPENSION" || (!!days && !!from)) &&
+    (!monitoring || (!!mDays && !!mWho.trim() && !!mTargets.trim()));
+  const mayReview =
+    hr || (!!me && me.trim().toLowerCase() === (c.monitor?.responsible || "").trim().toLowerCase());
+
+  const loadRecord = async () => {
+    const auth = getAuth();
+    if (!auth) return;
+    const res = await fetch(
+      `/api/admin/nte/employee-record?name=${encodeURIComponent(c.staff_name)}&city=${c.city || "manila"}`,
+      { headers: getAuthHeaders(auth) as Record<string, string>, cache: "no-store" }
+    );
+    if (res.ok) setRecord((await res.json()) as EmployeeRecord);
+  };
 
   const status = c.acknowledged_at
     ? `Received ${fmt(c.acknowledged_at)} — ${ACK_LABEL[c.ack_method || ""] || c.ack_method}${
@@ -331,6 +389,45 @@ function NoticeDetail({
               <input className={INPUT_CLASS} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
           )}
+          {o && o.monitor && (
+            <div className="space-y-2 rounded-lg border border-white/10 p-3">
+              <p className={T_LABEL}>⑦ Improvement period</p>
+              {o.monitor === "optional" && (
+                <label className="flex items-center gap-2 text-xs text-zinc-300">
+                  <input type="checkbox" checked={mSkip} onChange={(e) => setMSkip(e.target.checked)} />
+                  No improvement period for this one
+                </label>
+              )}
+              {monitoring && (
+                <>
+                  <div className="grid gap-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                    <input
+                      className={INPUT_CLASS}
+                      type="number"
+                      min={1}
+                      max={180}
+                      placeholder="Days"
+                      value={mDays}
+                      onChange={(e) => setMDays(e.target.value)}
+                    />
+                    <input
+                      className={INPUT_CLASS}
+                      placeholder="Responsible manager (who reviews it at the end)"
+                      value={mWho}
+                      onChange={(e) => setMWho(e.target.value)}
+                    />
+                  </div>
+                  <textarea
+                    className={INPUT_CLASS}
+                    rows={2}
+                    placeholder="Improvement targets — what must change (e.g. on time for every shift for 2 weeks)"
+                    value={mTargets}
+                    onChange={(e) => setMTargets(e.target.value)}
+                  />
+                </>
+              )}
+            </div>
+          )}
           {o && <p className={T_CAPTION}>{o.hint}</p>}
           <button
             type="button"
@@ -339,7 +436,15 @@ function NoticeDetail({
             onClick={() =>
               void post(
                 `${base}/decision`,
-                { outcome, detail, suspension_days: days ? Number(days) : null, suspension_from: from },
+                {
+                  outcome,
+                  detail,
+                  suspension_days: days ? Number(days) : null,
+                  suspension_from: from,
+                  monitor_days: monitoring ? Number(mDays) : null,
+                  responsible: monitoring ? mWho : "",
+                  targets: monitoring ? mTargets : "",
+                },
                 `${c.staff_name}: decision saved.`
               )
             }
@@ -388,9 +493,144 @@ function NoticeDetail({
           )}
         </div>
       )}
+
+      {(c.stage === "improve" || c.stage === "review") && c.monitor && (
+        <div className="space-y-2 rounded-xl border border-sky-500/30 bg-sky-950/10 p-3">
+          <p className="text-sm text-white">
+            <span className="font-semibold">{c.decision?.label}</span> · ⑦ improvement period
+            {c.monitor.round > 1 ? ` (round ${c.monitor.round})` : ""} until {fmt(c.monitor.until)} ·
+            responsible: {c.monitor.responsible || "—"}
+          </p>
+          <p className={`${T_CAPTION} whitespace-pre-wrap`}>Targets: {c.monitor.targets || "—"}</p>
+          {c.monitor.returned_note && c.stage === "improve" && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2 text-xs text-amber-200">
+              Review sent back: {c.monitor.returned_note}
+            </p>
+          )}
+          {c.stage === "improve" && mayReview && (
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+              <SelectDark
+                value={rResult}
+                onChange={setRResult}
+                options={[{ value: "", label: "⑧ How did it go?" }, ...reviewResults.map((r) => ({ value: r.key, label: r.label }))]}
+              />
+              <input
+                className={INPUT_CLASS}
+                placeholder={rResult && rResult !== "IMPROVED" ? "What is still not right (required)" : "Note (optional)"}
+                value={rNote}
+                onChange={(e) => setRNote(e.target.value)}
+              />
+              <button
+                type="button"
+                className={`${PRIMARY_BUTTON} text-sm disabled:opacity-40`}
+                disabled={!!busy || !rResult || (rResult !== "IMPROVED" && !rNote.trim())}
+                onClick={() => void post(`${base}/review`, { result: rResult, note: rNote }, `${c.staff_name}: review saved.`)}
+              >
+                Save review
+              </button>
+            </div>
+          )}
+          {c.stage === "review" && (
+            <>
+              <p className="text-sm text-white">
+                ⑧ {c.monitor.review_label} — by {c.monitor.review_by}
+              </p>
+              {c.monitor.review_note && <p className={`${T_CAPTION} whitespace-pre-wrap`}>{c.monitor.review_note}</p>}
+              {canApproveReview ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {c.monitor.review_result === "PARTIAL" && (
+                    <input
+                      className={`${INPUT_CLASS} w-36 text-xs`}
+                      type="number"
+                      min={1}
+                      placeholder={`Extend by ${c.monitor.days || 7} days`}
+                      value={extend}
+                      onChange={(e) => setExtend(e.target.value)}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className={`${PRIMARY_BUTTON} text-sm`}
+                    disabled={!!busy}
+                    onClick={() =>
+                      void post(
+                        `${base}/review/approve`,
+                        { extend_days: extend ? Number(extend) : null },
+                        c.monitor?.review_result === "PARTIAL"
+                          ? `${c.staff_name}: period extended.`
+                          : c.monitor?.review_result === "NOT_IMPROVED"
+                            ? `${c.staff_name}: closed — a new report is waiting for a decision.`
+                            : `${c.staff_name}: case closed.`
+                      )
+                    }
+                  >
+                    Approve
+                  </button>
+                  <input
+                    className={`${INPUT_CLASS} min-w-0 flex-1 text-xs`}
+                    placeholder="Why it goes back (required)"
+                    value={backNote}
+                    onChange={(e) => setBackNote(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={`${SMALL_BUTTON} text-xs`}
+                    disabled={!!busy || !backNote.trim()}
+                    onClick={() => void post(`${base}/review/return`, { note: backNote }, `${c.staff_name}: review sent back.`)}
+                  >
+                    Send back
+                  </button>
+                </div>
+              ) : (
+                <p className={T_CAPTION}>Waiting for the HR Manager to approve.</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {hr && (
+        <div>
+          {!record ? (
+            <button type="button" className={`${SMALL_BUTTON} text-xs`} onClick={() => void loadRecord()}>
+              ⑨ {c.staff_name}&rsquo;s record
+            </button>
+          ) : (
+            <div className="space-y-1 rounded-lg border border-white/10 p-3">
+              <p className={T_LABEL}>
+                ⑨ {record.staff_name}: {record.notices.length} notice{record.notices.length === 1 ? "" : "s"} ·{" "}
+                −{record.points_last_180_days} evaluation point{record.points_last_180_days === 1 ? "" : "s"} (last{" "}
+                {record.score_rules.window_days} days)
+              </p>
+              {record.notices.map((r) => (
+                <p key={r.id} className={T_CAPTION}>
+                  {fmt(r.issued_date)} · {r.case_type} · {r.decision_label || (r.status === "ACTIVE" ? "open" : r.status.toLowerCase())}
+                  {(r.review_history || []).length
+                    ? ` · review: ${(r.review_history || []).map((h) => h.result.toLowerCase().replace("_", " ")).join(", ")}`
+                    : ""}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
+
+type EmployeeRecord = {
+  staff_name: string;
+  notices: {
+    id: string;
+    issued_date: string;
+    case_type: string;
+    status: string;
+    decision_label: string;
+    review_history: { result: string }[] | null;
+  }[];
+  points_last_180_days: number;
+  score_rules: { window_days: number; cap: number };
+};
 
 export default function NteMonitorPage() {
   const router = useRouter();
@@ -405,6 +645,7 @@ export default function NteMonitorPage() {
   const [openRow, setOpenRow] = useState<string>("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState("");
+  const [me, setMe] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -425,6 +666,7 @@ export default function NteMonitorPage() {
       }
       if (!cancelled) {
         if (String(resolved?.city || "").toLowerCase() === "dubai") setCity("dubai");
+        setMe(String(resolved?.staffName || ""));
         setReady(true);
       }
     })();
@@ -579,7 +821,7 @@ export default function NteMonitorPage() {
           </p>
 
           {/* The four stages — click one to list only its cases */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {data.by_stage.map((s) => {
               const active = stageFilter === s.key;
               return (
@@ -757,8 +999,12 @@ export default function NteMonitorPage() {
                                   <NoticeDetail
                                     c={c}
                                     hr={all}
+                                    me={me}
                                     outcomes={config?.outcomes || []}
                                     canApprove={config?.can_approve || []}
+                                    reviewResults={config?.review_results || []}
+                                    canApproveReview={!!config?.can_approve_review}
+                                    defaultDays={config?.default_monitor_days || 7}
                                     busy={busy}
                                     post={post}
                                   />

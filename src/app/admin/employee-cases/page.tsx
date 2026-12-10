@@ -635,11 +635,12 @@ function NteCloseModal({
   onSubmitExplanation,
 }: {
   nte: NteRecord;
-  outcomes: { key: string; label: string; hint: string; level?: string; note_required?: boolean }[];
+  outcomes: { key: string; label: string; hint: string; level?: string; note_required?: boolean; monitor?: string }[];
   onClose: () => void;
   onSubmitClose: (
     id: string, outcome: string, note: string,
     suspension?: { days: number; from: string },
+    improvement?: { days: number; responsible: string; targets: string },
   ) => Promise<string | null>;
   onSubmitExplanation: (id: string, explanation: string) => Promise<string | null>;
 }) {
@@ -650,13 +651,21 @@ function NteCloseModal({
   const [err, setErr] = useState("");
   const [susDays, setSusDays] = useState("");
   const [susFrom, setSusFrom] = useState("");
+  // ⑦ the improvement period that follows a warning or suspension (2026-12-11)
+  const [mDays, setMDays] = useState("7");
+  const [mWho, setMWho] = useState("");
+  const [mTargets, setMTargets] = useState("");
+  const [mSkip, setMSkip] = useState(false);
 
   // Since 2026-12-11 closing is a decision: the server says which outcomes need
   // a note and who approves each (HR Manager up to a written warning, HQ above).
   const chosen = outcomes.find((o) => o.key === outcome);
   const noteRequired = !!chosen?.note_required;
   const isSuspension = outcome === "SUSPENSION";
-  const ready = !!outcome && (!noteRequired || !!note.trim()) && (!isSuspension || (!!susDays && !!susFrom));
+  const monitoring =
+    chosen?.monitor === "required" || (chosen?.monitor === "optional" && !mSkip);
+  const ready = !!outcome && (!noteRequired || !!note.trim()) && (!isSuspension || (!!susDays && !!susFrom))
+    && (!monitoring || (!!mDays && !!mWho.trim() && !!mTargets.trim()));
 
   const days = nte.issued_date
     ? Math.max(0, Math.round(
@@ -754,6 +763,30 @@ function NteCloseModal({
           </div>
         )}
 
+        {chosen?.monitor && (
+          <div className="space-y-2 rounded-xl border border-white/10 p-3">
+            <p className={T_LABEL}>Improvement period</p>
+            {chosen.monitor === "optional" && (
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                <input type="checkbox" checked={mSkip} onChange={(e) => setMSkip(e.target.checked)} />
+                No improvement period for this one
+              </label>
+            )}
+            {monitoring && (
+              <>
+                <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
+                  <input className={INPUT_CLASS} type="number" min={1} max={180} placeholder="Days"
+                    value={mDays} onChange={(e) => setMDays(e.target.value)} />
+                  <input className={INPUT_CLASS} placeholder="Responsible manager *"
+                    value={mWho} onChange={(e) => setMWho(e.target.value)} />
+                </div>
+                <textarea className={TEXTAREA_CLASS} rows={2} placeholder="Improvement targets *"
+                  value={mTargets} onChange={(e) => setMTargets(e.target.value)} />
+              </>
+            )}
+          </div>
+        )}
+
         {outcome && (
           <div>
             <p className={T_LABEL}>
@@ -781,6 +814,7 @@ function NteCloseModal({
             onClick={() => void run(() => onSubmitClose(
               nte.id, outcome, note,
               isSuspension ? { days: Number(susDays), from: susFrom } : undefined,
+              monitoring ? { days: Number(mDays), responsible: mWho, targets: mTargets } : undefined,
             ))}
           >
             {busy ? "Saving…" : "Save decision"}
@@ -808,7 +842,7 @@ export default function EmployeeCasesPage() {
   const [ntes, setNtes] = useState<NteRecord[]>([]);
   const [closeTarget, setCloseTarget] = useState<NteRecord | null>(null);
   const [closeOutcomes, setCloseOutcomes] = useState<
-    { key: string; label: string; hint: string; level?: string; note_required?: boolean }[]
+    { key: string; label: string; hint: string; level?: string; note_required?: boolean; monitor?: string }[]
   >([]);
   const [ranking, setRanking] = useState<StaffRanking[]>([]);
   const [templates, setTemplates] = useState<NteTemplate[]>([]);
@@ -1428,6 +1462,7 @@ export default function EmployeeCasesPage() {
   const submitNteClose = async (
     nteId: string, outcome: string, note: string,
     suspension?: { days: number; from: string },
+    improvement?: { days: number; responsible: string; targets: string },
   ): Promise<string | null> => {
     try {
       const res = await fetch(`/api/admin/nte/staff-records/${nteId}/decision`, {
@@ -1437,6 +1472,9 @@ export default function EmployeeCasesPage() {
           outcome, detail: note,
           suspension_days: suspension?.days ?? null,
           suspension_from: suspension?.from ?? "",
+          monitor_days: improvement?.days ?? null,
+          responsible: improvement?.responsible ?? "",
+          targets: improvement?.targets ?? "",
         }),
       });
       const d = await res.json().catch(() => ({}));

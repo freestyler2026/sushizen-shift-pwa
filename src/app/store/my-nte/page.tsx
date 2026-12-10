@@ -52,6 +52,14 @@ type NteRecord = {
     suspension_from: string | null;
     approved_at: string | null;
     acknowledged_at: string | null;
+    // ⑦⑧ what is expected, until when, and how the reviews went
+    improvement: {
+      until: string | null;
+      targets: string;
+      responsible: string;
+      open: boolean;
+      results: string[];
+    } | null;
   } | null;
 };
 
@@ -711,6 +719,24 @@ export default function MyNtePage() {
                       {fmtDate(notice.decision.suspension_from)}.
                     </p>
                   ) : null}
+                  {notice.decision.improvement && (
+                    <div className="space-y-1 rounded-lg border border-sky-500/20 bg-sky-500/5 p-2">
+                      <p className="text-xs font-semibold text-sky-300">
+                        {notice.decision.improvement.open
+                          ? `Improvement period until ${fmtDate(notice.decision.improvement.until)}`
+                          : "Improvement period finished"}
+                        {notice.decision.improvement.responsible
+                          ? ` · reviewed by ${notice.decision.improvement.responsible}`
+                          : ""}
+                      </p>
+                      <p className="whitespace-pre-wrap text-sm text-zinc-300">
+                        What is expected: {notice.decision.improvement.targets}
+                      </p>
+                      {notice.decision.improvement.results.map((r, i) => (
+                        <p key={i} className={T_CAPTION}>Review {i + 1}: {r}</p>
+                      ))}
+                    </div>
+                  )}
                   {notice.decision.acknowledged_at ? (
                     <p className={T_CAPTION}>You acknowledged this decision on {fmtDate(notice.decision.acknowledged_at)}.</p>
                   ) : (
