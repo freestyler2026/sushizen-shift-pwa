@@ -36,7 +36,7 @@ import SelectDark from "@/components/SelectDark";
  *  backend works them out, this page only shows them.
  */
 
-type StageKey = "decide" | "issue" | "explain" | "close";
+type StageKey = "decide" | "issue" | "acknowledge" | "explain" | "close" | "approve";
 
 type Stage = {
   key: StageKey;
@@ -70,7 +70,28 @@ type Case = {
   days_waiting: number | null;
   days_overdue: number;
   overdue: boolean;
+  // notices only
+  acknowledged_at?: string | null;
+  ack_method?: string;
+  ack_witness?: string;
+  explanation?: string;
+  explain_due?: string | null;
+  can_decide_now?: boolean;
+  followups?: number;
+  last_followup?: { at: string; by: string; note: string } | null;
+  decision?: {
+    outcome: string;
+    label: string;
+    detail: string;
+    level: string;
+    decided_by: string;
+    suspension_days: number | null;
+    suspension_from: string | null;
+  } | null;
+  returned_note?: string;
 };
+
+type Outcome = { key: string; label: string; hint: string; level: string; note_required: boolean };
 
 type Closed = {
   kind: "request" | "notice";
@@ -106,6 +127,8 @@ type Config = {
   deciders: string[];
   assignees: string[];
   decisions: { key: string; label: string }[];
+  outcomes: Outcome[];
+  can_approve: string[];
 };
 
 type Draft = { decision: string; assigned_to: string; note: string };
@@ -113,8 +136,10 @@ type Draft = { decision: string; assigned_to: string; note: string };
 const DUE_RULE: Record<StageKey, (d: Record<StageKey, number>) => string> = {
   decide: (d) => `Due ${d.decide} business day after the report`,
   issue: (d) => `Due ${d.issue} business days after it is assigned`,
-  explain: (d) => `Due ${d.explain} business days after issue (2 to acknowledge + 5 to explain)`,
-  close: (d) => `Due ${d.close} business days after the explanation`,
+  acknowledge: (d) => `Due ${d.acknowledge} business days after it is issued`,
+  explain: (d) => `Due ${d.explain} business days after receipt`,
+  close: (d) => `Due ${d.close} business days after the explanation (or once it is overdue)`,
+  approve: (d) => `Due ${d.approve} business days after it is proposed`,
 };
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -123,7 +148,23 @@ const OUTCOME_LABEL: Record<string, string> = {
   REJECT: "Rejected",
   RESOLVED: "Closed",
   WITHDRAWN: "Withdrawn",
+  NO_ACTION: "No action — explanation accepted",
+  VERBAL_WARNING: "Verbal warning",
+  WRITTEN_WARNING: "Written warning",
+  FINAL_WARNING: "Final written warning",
+  SUSPENSION: "Suspension",
+  DISMISSAL: "Dismissal process started",
 };
+
+const ACK_LABEL: Record<string, string> = {
+  app: "signed in the app",
+  paper: "signed a paper copy",
+  refused: "refused to sign",
+  hr_recorded: "answered HR in person",
+  answered: "answered in the app",
+};
+
+const LEVEL_LABEL: Record<string, string> = { HR_MANAGER: "HR Manager", HQ: "HQ" };
 
 function fmt(d: string | null | undefined): string {
   if (!d) return "—";
@@ -142,6 +183,213 @@ function LateBadge({ c }: { c: Case }) {
     );
   }
   return <span className="whitespace-nowrap text-xs text-zinc-300">due {fmt(c.due)}</span>;
+}
+
+/** ④ receipt, ⑤ follow-up, ⑥ decision and approval for one notice. Shown to
+ *  HR and HQ; a reporter sees only where it stands. */
+function NoticeDetail({
+  c,
+  hr,
+  outcomes,
+  canApprove,
+  busy,
+  post,
+}: {
+  c: Case;
+  hr: boolean;
+  outcomes: Outcome[];
+  canApprove: string[];
+  busy: string;
+  post: (path: string, body: object, done: string) => Promise<void>;
+}) {
+  const base = `/api/admin/nte/staff-records/${c.nte_id}`;
+  const [witness, setWitness] = useState("");
+  const [follow, setFollow] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const [detail, setDetail] = useState("");
+  const [days, setDays] = useState("");
+  const [from, setFrom] = useState("");
+  const [backNote, setBackNote] = useState("");
+  const o = outcomes.find((x) => x.key === outcome);
+  const ready =
+    !!o &&
+    (!o.note_required || !!detail.trim()) &&
+    (o.key !== "SUSPENSION" || (!!days && !!from));
+
+  const status = c.acknowledged_at
+    ? `Received ${fmt(c.acknowledged_at)} — ${ACK_LABEL[c.ack_method || ""] || c.ack_method}${
+        c.ack_witness ? ` (witness: ${c.ack_witness})` : ""
+      }`
+    : "Not acknowledged yet";
+
+  return (
+    <div className="space-y-3" onClick={(e) => e.stopPropagation()}>
+      <div className="grid gap-1 text-xs text-zinc-300 sm:grid-cols-2">
+        <p>④ {status}</p>
+        <p>
+          ⑤ {c.explanation ? "Explanation received" : `Explanation due ${fmt(c.explain_due)}`}
+          {c.followups ? ` · ${c.followups} follow-up${c.followups === 1 ? "" : "s"}` : ""}
+        </p>
+      </div>
+      {c.explanation && (
+        <p className="whitespace-pre-wrap rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs text-zinc-200">
+          {c.explanation}
+        </p>
+      )}
+      {c.last_followup && (
+        <p className={T_CAPTION}>
+          Last follow-up {fmt(c.last_followup.at)} by {c.last_followup.by}: {c.last_followup.note}
+        </p>
+      )}
+      {c.returned_note && c.stage === "close" && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2 text-xs text-amber-200">
+          Sent back: {c.returned_note}
+        </p>
+      )}
+
+      {hr && c.stage === "acknowledge" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={`${SMALL_BUTTON} text-xs`}
+            disabled={!!busy}
+            onClick={() => void post(`${base}/acknowledgment`, { method: "paper" }, `${c.staff_name}: paper copy signed.`)}
+          >
+            Signed a paper copy
+          </button>
+          <input
+            className={`${INPUT_CLASS} w-44 text-xs`}
+            placeholder="Witness name"
+            value={witness}
+            onChange={(e) => setWitness(e.target.value)}
+          />
+          <button
+            type="button"
+            className={`${SMALL_BUTTON} text-xs`}
+            disabled={!!busy || !witness.trim()}
+            onClick={() =>
+              void post(`${base}/acknowledgment`, { method: "refused", witness }, `${c.staff_name}: refusal recorded.`)
+            }
+          >
+            Refused to sign (witnessed)
+          </button>
+        </div>
+      )}
+
+      {hr && (c.stage === "acknowledge" || c.stage === "explain") && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={`${INPUT_CLASS} min-w-0 flex-1 text-xs`}
+            placeholder="Follow-up — what was done (e.g. reminded at the store, answer promised Monday)"
+            value={follow}
+            onChange={(e) => setFollow(e.target.value)}
+          />
+          <button
+            type="button"
+            className={`${SMALL_BUTTON} text-xs`}
+            disabled={!!busy || !follow.trim()}
+            onClick={() => void post(`${base}/followups`, { note: follow }, "Follow-up saved.").then(() => setFollow(""))}
+          >
+            Save follow-up
+          </button>
+        </div>
+      )}
+
+      {hr && (c.stage === "close" || ((c.stage === "acknowledge" || c.stage === "explain") && c.can_decide_now)) && (
+        <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <p className={T_LABEL}>⑥ Decision</p>
+          {!c.explanation && (
+            <p className={T_CAPTION}>The explanation is overdue — you can decide without it.</p>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <SelectDark
+              value={outcome}
+              onChange={setOutcome}
+              options={[
+                { value: "", label: "Choose the outcome…" },
+                ...outcomes.map((x) => ({ value: x.key, label: `${x.label} — ${LEVEL_LABEL[x.level] || x.level}` })),
+              ]}
+            />
+            <input
+              className={INPUT_CLASS}
+              placeholder={o?.note_required ? "What was decided and why (required)" : "Note (optional)"}
+              value={detail}
+              onChange={(e) => setDetail(e.target.value)}
+            />
+          </div>
+          {o?.key === "SUSPENSION" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                className={INPUT_CLASS}
+                type="number"
+                min={1}
+                max={30}
+                placeholder="Days of suspension"
+                value={days}
+                onChange={(e) => setDays(e.target.value)}
+              />
+              <input className={INPUT_CLASS} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </div>
+          )}
+          {o && <p className={T_CAPTION}>{o.hint}</p>}
+          <button
+            type="button"
+            className={`${PRIMARY_BUTTON} text-sm disabled:opacity-40`}
+            disabled={!ready || !!busy}
+            onClick={() =>
+              void post(
+                `${base}/decision`,
+                { outcome, detail, suspension_days: days ? Number(days) : null, suspension_from: from },
+                `${c.staff_name}: decision saved.`
+              )
+            }
+          >
+            Save decision
+          </button>
+        </div>
+      )}
+
+      {c.stage === "approve" && c.decision && (
+        <div className="space-y-2 rounded-xl border border-violet-500/30 bg-violet-950/10 p-3">
+          <p className="text-sm text-white">
+            <span className="font-semibold">{c.decision.label}</span> proposed by {c.decision.decided_by}
+            {c.decision.suspension_days
+              ? ` · ${c.decision.suspension_days} day(s) from ${fmt(c.decision.suspension_from)}`
+              : ""}
+          </p>
+          {c.decision.detail && <p className={`${T_CAPTION} whitespace-pre-wrap`}>{c.decision.detail}</p>}
+          {canApprove.includes(c.decision.level) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={`${PRIMARY_BUTTON} text-sm`}
+                disabled={!!busy}
+                onClick={() => void post(`${base}/decision/approve`, {}, `${c.staff_name}: decision approved and sent.`)}
+              >
+                Approve — close and tell the employee
+              </button>
+              <input
+                className={`${INPUT_CLASS} min-w-0 flex-1 text-xs`}
+                placeholder="Why it goes back (required)"
+                value={backNote}
+                onChange={(e) => setBackNote(e.target.value)}
+              />
+              <button
+                type="button"
+                className={`${SMALL_BUTTON} text-xs`}
+                disabled={!!busy || !backNote.trim()}
+                onClick={() => void post(`${base}/decision/return`, { note: backNote }, `${c.staff_name}: sent back to HR.`)}
+              >
+                Send back
+              </button>
+            </div>
+          ) : (
+            <p className={T_CAPTION}>Waiting for {LEVEL_LABEL[c.decision.level] || c.decision.level} to approve.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function NteMonitorPage() {
@@ -331,7 +579,7 @@ export default function NteMonitorPage() {
           </p>
 
           {/* The four stages — click one to list only its cases */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {data.by_stage.map((s) => {
               const active = stageFilter === s.key;
               return (
@@ -503,6 +751,16 @@ export default function NteMonitorPage() {
                                   {c.violation_code ? `${c.violation_code} · ` : ""}
                                   {c.reason || "No reason on file."}
                                 </p>
+                                {c.kind === "notice" && (
+                                  <NoticeDetail
+                                    c={c}
+                                    hr={all}
+                                    outcomes={config?.outcomes || []}
+                                    canApprove={config?.can_approve || []}
+                                    busy={busy}
+                                    post={post}
+                                  />
+                                )}
                                 <div className="flex flex-wrap items-center gap-2">
                                   {canDecide && c.stage === "issue" && c.request_id && (
                                     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>

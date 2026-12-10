@@ -635,9 +635,12 @@ function NteCloseModal({
   onSubmitExplanation,
 }: {
   nte: NteRecord;
-  outcomes: { key: string; label: string; hint: string }[];
+  outcomes: { key: string; label: string; hint: string; level?: string; note_required?: boolean }[];
   onClose: () => void;
-  onSubmitClose: (id: string, outcome: string, note: string) => Promise<string | null>;
+  onSubmitClose: (
+    id: string, outcome: string, note: string,
+    suspension?: { days: number; from: string },
+  ) => Promise<string | null>;
   onSubmitExplanation: (id: string, explanation: string) => Promise<string | null>;
 }) {
   const [outcome, setOutcome] = useState("");
@@ -645,9 +648,15 @@ function NteCloseModal({
   const [explanation, setExplanation] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [susDays, setSusDays] = useState("");
+  const [susFrom, setSusFrom] = useState("");
 
-  const noteRequired = outcome === "penalty" || outcome === "withdrawn";
-  const ready = !!outcome && (!noteRequired || !!note.trim());
+  // Since 2026-12-11 closing is a decision: the server says which outcomes need
+  // a note and who approves each (HR Manager up to a written warning, HQ above).
+  const chosen = outcomes.find((o) => o.key === outcome);
+  const noteRequired = !!chosen?.note_required;
+  const isSuspension = outcome === "SUSPENSION";
+  const ready = !!outcome && (!noteRequired || !!note.trim()) && (!isSuspension || (!!susDays && !!susFrom));
 
   const days = nte.issued_date
     ? Math.max(0, Math.round(
@@ -730,6 +739,21 @@ function NteCloseModal({
           </div>
         </div>
 
+        {isSuspension && (
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <p className={T_LABEL}>Days *</p>
+              <input className={`${INPUT_CLASS} mt-1`} type="number" min={1} max={30}
+                value={susDays} onChange={(e) => setSusDays(e.target.value)} />
+            </div>
+            <div>
+              <p className={T_LABEL}>First day *</p>
+              <input className={`${INPUT_CLASS} mt-1`} type="date"
+                value={susFrom} onChange={(e) => setSusFrom(e.target.value)} />
+            </div>
+          </div>
+        )}
+
         {outcome && (
           <div>
             <p className={T_LABEL}>
@@ -754,9 +778,12 @@ function NteCloseModal({
           <button
             className={PRIMARY_BUTTON}
             disabled={!ready || busy}
-            onClick={() => void run(() => onSubmitClose(nte.id, outcome, note))}
+            onClick={() => void run(() => onSubmitClose(
+              nte.id, outcome, note,
+              isSuspension ? { days: Number(susDays), from: susFrom } : undefined,
+            ))}
           >
-            {busy ? "Saving…" : "Close the case"}
+            {busy ? "Saving…" : "Save decision"}
           </button>
           <button className={SECONDARY_BUTTON} onClick={onClose}>Cancel</button>
         </div>
@@ -781,7 +808,7 @@ export default function EmployeeCasesPage() {
   const [ntes, setNtes] = useState<NteRecord[]>([]);
   const [closeTarget, setCloseTarget] = useState<NteRecord | null>(null);
   const [closeOutcomes, setCloseOutcomes] = useState<
-    { key: string; label: string; hint: string }[]
+    { key: string; label: string; hint: string; level?: string; note_required?: boolean }[]
   >([]);
   const [ranking, setRanking] = useState<StaffRanking[]>([]);
   const [templates, setTemplates] = useState<NteTemplate[]>([]);
@@ -1400,18 +1427,27 @@ export default function EmployeeCasesPage() {
   // part of closing rather than an afterthought.
   const submitNteClose = async (
     nteId: string, outcome: string, note: string,
+    suspension?: { days: number; from: string },
   ): Promise<string | null> => {
     try {
-      const res = await fetch(`/api/admin/nte/staff-records/${nteId}/close`, {
+      const res = await fetch(`/api/admin/nte/staff-records/${nteId}/decision`, {
         method: "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ outcome, note }),
+        body: JSON.stringify({
+          outcome, detail: note,
+          suspension_days: suspension?.days ?? null,
+          suspension_from: suspension?.from ?? "",
+        }),
       });
+      const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
         return d?.detail || `HTTP ${res.status}`;
       }
-      setSuccessMsg("Case closed.");
+      setSuccessMsg(
+        d?.approved
+          ? "Decision saved — the notice is closed and the employee has been told."
+          : `Decision sent to ${d?.waiting_for || "the approver"} for approval.`
+      );
       await loadData();
       return null;
     } catch (e: any) {

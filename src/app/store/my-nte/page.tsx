@@ -21,6 +21,7 @@ import {
   KPI_VALUE,
 } from "@/lib/ui-tokens";
 import { AlertCircle, CheckCircle, Clock, FileText, RefreshCw, X } from "lucide-react";
+import SignaturePad from "@/components/SignaturePad";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -31,13 +32,27 @@ type NteRecord = {
   issued_date: string;
   reason: string;
   issued_by: string;
-  status: "ACTIVE" | "RESOLVED";
+  status: "ACTIVE" | "RESOLVED" | "WITHDRAWN";
   case_type: string;
   explanation_text: string | null;
   explanation_submitted_at: string | null;
   resolved_at: string | null;
   suspension_triggered: boolean;
   created_at: string;
+  // ④ receipt and ⑤ the answer's deadline (business days), ⑥ the approved decision
+  acknowledged_at?: string | null;
+  ack_method?: string;
+  ack_due?: string | null;
+  explain_due?: string | null;
+  decision?: {
+    outcome: string;
+    label: string;
+    detail: string;
+    suspension_days: number | null;
+    suspension_from: string | null;
+    approved_at: string | null;
+    acknowledged_at: string | null;
+  } | null;
 };
 
 type Notification = {
@@ -138,6 +153,67 @@ function V2StatusBadge({ status }: { status: string }) {
 function isOverdue(deadline: string | null): boolean {
   if (!deadline) return false;
   return new Date(deadline) < new Date();
+}
+
+// ─── Sign for it: receipt, then the decision ──────────────────────────────────
+
+function SignForm({
+  title,
+  explain,
+  button,
+  path,
+  authHeaders,
+  onDone,
+}: {
+  title: string;
+  explain: string;
+  button: string;
+  path: string;
+  authHeaders: () => Record<string, string>;
+  onDone: () => void;
+}) {
+  const [sig, setSig] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const submit = async () => {
+    if (!sig) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ signature: sig }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error((d as { detail?: string }).detail || `HTTP ${res.status}`);
+      }
+      onDone();
+    } catch (e: unknown) {
+      setErr((e as Error)?.message || "Could not save your signature");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3 space-y-2 rounded-xl border border-sky-500/20 bg-sky-500/5 p-4">
+      <p className={T_LABEL}>{title}</p>
+      <p className={`${T_CAPTION} text-zinc-300`}>{explain}</p>
+      <SignaturePad onChange={setSig} label="Your signature" height={140} />
+      {err && <p className="text-xs text-red-400">{err}</p>}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          className={`${PRIMARY_BUTTON} text-sm`}
+          disabled={busy || !sig}
+          onClick={() => void submit()}
+        >
+          {busy ? "Saving…" : button}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ─── Old-system Explanation Form ──────────────────────────────────────────────
@@ -573,7 +649,7 @@ export default function MyNtePage() {
                       : "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                   }
                 >
-                  {notice.status === "ACTIVE" ? "Active" : "Resolved"}
+                  {notice.status === "ACTIVE" ? "Active" : notice.status === "WITHDRAWN" ? "Withdrawn" : "Closed"}
                 </span>
               </div>
 
@@ -596,17 +672,63 @@ export default function MyNtePage() {
                     {notice.explanation_text}
                   </p>
                 </div>
-              ) : notice.status === "ACTIVE" ? (
-                <ExplanationForm
-                  notice={notice}
+              ) : notice.status === "ACTIVE" && !notice.acknowledged_at ? (
+                <SignForm
+                  title={`Acknowledge that you received this notice${notice.ack_due ? ` — by ${fmtDate(notice.ack_due)}` : ""}`}
+                  explain="Signing confirms you received this notice. It does not mean you agree with it. After you sign, you have 5 working days to write your explanation."
+                  button="I received this notice"
+                  path={`/api/store/conduct/my-notices/${notice.id}/acknowledge`}
                   authHeaders={authHeaders}
-                  onSubmitted={handleExplanationSubmitted}
+                  onDone={() => void loadData()}
                 />
+              ) : notice.status === "ACTIVE" ? (
+                <>
+                  {notice.explain_due && (
+                    <p className={`text-xs font-semibold ${isOverdue(`${notice.explain_due}T23:59:59`) ? "text-red-300" : "text-amber-300"}`}>
+                      <Clock className="mr-1 inline h-3.5 w-3.5" />
+                      Write your explanation by {fmtDate(notice.explain_due)}
+                      {isOverdue(`${notice.explain_due}T23:59:59`) ? " — this date has passed; HR may decide without it" : ""}
+                    </p>
+                  )}
+                  <ExplanationForm
+                    notice={notice}
+                    authHeaders={authHeaders}
+                    onSubmitted={handleExplanationSubmitted}
+                  />
+                </>
               ) : null}
 
-              {notice.status === "RESOLVED" && notice.resolved_at && (
+              {notice.decision && (
+                <div className="space-y-1 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-violet-300">Decision</p>
+                  <p className="text-sm font-semibold text-white">{notice.decision.label}</p>
+                  {notice.decision.detail && (
+                    <p className="whitespace-pre-wrap text-sm text-zinc-300">{notice.decision.detail}</p>
+                  )}
+                  {notice.decision.suspension_days ? (
+                    <p className="text-sm text-zinc-300">
+                      Suspended for {notice.decision.suspension_days} working day(s) from{" "}
+                      {fmtDate(notice.decision.suspension_from)}.
+                    </p>
+                  ) : null}
+                  {notice.decision.acknowledged_at ? (
+                    <p className={T_CAPTION}>You acknowledged this decision on {fmtDate(notice.decision.acknowledged_at)}.</p>
+                  ) : (
+                    <SignForm
+                      title="Acknowledge the decision"
+                      explain="Signing confirms you have read this decision."
+                      button="I have read this decision"
+                      path={`/api/store/conduct/my-notices/${notice.id}/decision-ack`}
+                      authHeaders={authHeaders}
+                      onDone={() => void loadData()}
+                    />
+                  )}
+                </div>
+              )}
+
+              {notice.status !== "ACTIVE" && notice.resolved_at && (
                 <p className={`${T_CAPTION} border-t border-white/5 pt-2`}>
-                  Resolved on {fmtDate(notice.resolved_at)}
+                  {notice.status === "WITHDRAWN" ? "Withdrawn" : "Closed"} on {fmtDate(notice.resolved_at)}
                 </p>
               )}
             </motion.div>
