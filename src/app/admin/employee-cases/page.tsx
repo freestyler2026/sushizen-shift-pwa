@@ -3,6 +3,7 @@
 import { isoToday } from "@/lib/date";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { prepareUpload } from "@/lib/image-compress";
 import { getAuth, getAuthHeaders, hasPermission, refreshAuthFromApi } from "@/lib/auth";
 import { useUnsavedGuard, saveDraft, loadDraft, clearDraft } from "@/lib/unsavedGuard";
@@ -106,7 +107,8 @@ type NteTemplate = {
   created_at: string;
 };
 
-type NteRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "ISSUED";
+// NO_NTE: one of the three deciders chose coaching only or record only (2026-12-11).
+type NteRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "ISSUED" | "NO_NTE";
 
 /** Requests are listed across both cities for HR, so mark the ones from elsewhere. */
 function OtherCityTag({ rowCity, viewCity }: { rowCity: string; viewCity: string }) {
@@ -136,6 +138,10 @@ type NteRequest = {
   reviewed_at?: string | null;
   review_note?: string;
   issued_nte_id?: string | null;
+  /** Who issues it and by when — set when one of the deciders chooses "issue a notice". */
+  assigned_to?: string;
+  issue_due?: string | null;
+  triage_decision?: string;
   /** "manual", or "auto:<rule>" when the attendance rules proposed it. */
   source?: string;
   created_at: string;
@@ -767,6 +773,9 @@ export default function EmployeeCasesPage() {
   const [currentUser, setCurrentUser] = useState("");
   const [currentUserRole, setCurrentUserRole] = useState("");
   const [tab, setTab] = useState<PageTab>("board");
+  // Whether this user is one of the three who decide if a notice goes out
+  // (owner, 2026-12-11). Only they can issue directly or confirm drafts.
+  const [canDecide, setCanDecide] = useState(false);
 
   // Data state
   const [ntes, setNtes] = useState<NteRecord[]>([]);
@@ -1051,6 +1060,20 @@ export default function EmployeeCasesPage() {
         setCurrentUser(name);
         setIssueIssuedBy(name);
         setCurrentUserRole(role);
+        // The monitor links here with ?tab=request / pending / history.
+        const wanted = new URLSearchParams(window.location.search).get("tab");
+        if (wanted && ["board", "request", "pending", "issue", "history", "cash", "formal"].includes(wanted)) {
+          setTab(wanted as PageTab);
+        }
+        try {
+          const cfg = await fetch("/api/admin/cases/triage-config", {
+            headers: getAuthHeaders(resolved) as Record<string, string>,
+            cache: "no-store",
+          });
+          if (cfg.ok) setCanDecide(!!(await cfg.json()).can_decide);
+        } catch {
+          /* the buttons stay hidden; the backend refuses anyway */
+        }
         setAccessReady(true);
       }
     }
@@ -1169,7 +1192,7 @@ export default function EmployeeCasesPage() {
         }).catch(() => {});
       }
 
-      setSuccessMsg(`NTE request for ${reqStaffName} submitted. HR will review it.`);
+      setSuccessMsg(`NTE request for ${reqStaffName} submitted. Yusuke, Peter or the owner will decide it — follow it on NTE Cases.`);
       clearDraft(REQ_DRAFT_KEY);
       setReqViolationCode("");
       setReqStaffName("");
@@ -1234,21 +1257,6 @@ export default function EmployeeCasesPage() {
       setError(e?.message || String(e));
     } finally {
       setConfirming(false);
-    }
-  };
-
-  const handleApproveRequest = async (req: NteRequest) => {
-    setError("");
-    try {
-      const res = await fetch(`/api/admin/cases/requests/${req.id}/approve`, {
-        method: "POST",
-        headers: { ...authHeaders(), "Content-Type": "application/json" },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setSuccessMsg(`Request for ${req.staff_name} approved — moved to Pending Issuance.`);
-      await loadData();
-    } catch (e: any) {
-      setError(e?.message || "Failed to approve");
     }
   };
 
@@ -2154,8 +2162,14 @@ export default function EmployeeCasesPage() {
           <h2 className={T_PAGE_TITLE}>Notice to Explain (NTE)</h2>
           <p className={`${T_BODY} mt-1`}>
             Issue and manage NTE notices, track case history, and apply corrective actions.
-            3 active notices trigger an automatic suspension.
+            Suspension is decided by the HR Manager or HQ — it is no longer automatic.
           </p>
+          <Link
+            href="/admin/employee-cases/monitor"
+            className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-sky-300 hover:text-sky-200"
+          >
+            NTE Cases — where every case is and what is late <ChevronRight className="h-4 w-4" />
+          </Link>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* City toggle */}
@@ -2698,7 +2712,7 @@ export default function EmployeeCasesPage() {
 
           {/* Drafts the attendance rules proposed. Kept apart from the requests a
               person filed: these arrive in batches and are read as a batch. */}
-          {isHR && autoDrafts.length > 0 && (
+          {canDecide && autoDrafts.length > 0 && (
             <div className={`${GLASS_CARD} space-y-3 p-5`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -2779,7 +2793,7 @@ export default function EmployeeCasesPage() {
           {/* HR Review section — only visible to HR roles */}
           {isHR && (
             <div className={`${GLASS_CARD} space-y-3 p-5`}>
-              <p className={T_SECTION}>HR Review — Pending Requests (all cities)</p>
+              <p className={T_SECTION}>Waiting for a decision — Pending Requests (all cities)</p>
               {requests.filter((r) => r.status === "PENDING" && !isAuto(r)).length === 0 ? (
                 <p className={`${T_BODY} text-center py-4`}>No pending requests.</p>
               ) : (
@@ -2812,20 +2826,14 @@ export default function EmployeeCasesPage() {
                                 <FileText className="h-3.5 w-3.5" /> Evidence
                               </a>
                             )}
-                            <button
-                              type="button"
+                            {/* Deciding now names who issues it, so it is done on
+                                the monitor (owner, 2026-12-11). */}
+                            <Link
+                              href="/admin/employee-cases/monitor"
                               className="rounded-lg bg-emerald-600/80 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
-                              onClick={() => handleApproveRequest(req)}
                             >
-                              ✓ Approve
-                            </button>
-                            <button
-                              type="button"
-                              className={`${DANGER_BUTTON} text-xs`}
-                              onClick={() => { setRejectTarget(req); setRejectNote(""); }}
-                            >
-                              ✗ Reject
-                            </button>
+                              {canDecide ? "Decide" : "Waiting for Yusuke / Peter / owner"}
+                            </Link>
                           </div>
                         </div>
                         <>
@@ -2882,6 +2890,22 @@ export default function EmployeeCasesPage() {
                             Approved by {req.reviewed_by}
                           </p>
                         )}
+                        <p className={T_CAPTION}>
+                          {req.assigned_to ? (
+                            <>Issued by <span className="font-semibold text-white">{req.assigned_to}</span></>
+                          ) : (
+                            <span className="text-amber-300">No one assigned to issue it</span>
+                          )}
+                          {req.issue_due && (
+                            <>
+                              {" · due "}
+                              <span className={req.issue_due < isoToday() ? "font-semibold text-red-300" : ""}>
+                                {fmtDate(req.issue_due)}
+                                {req.issue_due < isoToday() ? " (late)" : ""}
+                              </span>
+                            </>
+                          )}
+                        </p>
                       </div>
                       <div className="flex gap-2 flex-wrap">
                         {req.image_url && (
@@ -2957,14 +2981,28 @@ export default function EmployeeCasesPage() {
         <div className={`${GLASS_CARD} space-y-5 p-5`}>
           <p className={T_SECTION}>Issue Notice to Explain</p>
 
+          {/* Issuing directly is deciding, and three people decide (owner, 2026-12-11). */}
+          {!canDecide && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <p className="text-sm text-amber-200">
+                Only Yusuke, Peter or the owner can issue a notice directly. Use{" "}
+                <button type="button" className="font-semibold underline" onClick={() => setTab("request")}>
+                  NTE Request
+                </button>{" "}
+                — it reaches them, and once they assign it to you it appears under Pending.
+              </p>
+            </div>
+          )}
+
           {/* Warning if this will trigger suspension */}
           {willTriggerSuspension && issueStaffName.trim() && (
             <div className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-950/20 px-4 py-3">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
               <p className="text-sm text-red-300">
                 <span className="font-semibold">{issueStaffName.trim()}</span> already
-                has {issueStaffActiveCount} active notice{issueStaffActiveCount !== 1 ? "s" : ""}.
-                Issuing this will trigger an automatic enforcement action.
+                has {issueStaffActiveCount} open notice{issueStaffActiveCount !== 1 ? "s" : ""}.
+                Nothing happens automatically — if a suspension is warranted, the HR Manager or HQ decides it.
               </p>
             </div>
           )}
@@ -3090,6 +3128,7 @@ export default function EmployeeCasesPage() {
               onClick={() => void handleIssueNte()}
               disabled={
                 issuing ||
+                !canDecide ||
                 !issueStaffName.trim() ||
                 !issueReason.trim() ||
                 !issueApprovedBy.trim()

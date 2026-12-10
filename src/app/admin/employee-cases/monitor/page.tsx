@@ -1,0 +1,606 @@
+"use client";
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { RefreshCw, AlertCircle, CheckCircle, Plus, ChevronRight } from "lucide-react";
+import { getAuth, getAuthHeaders, hasPermission, refreshAuthFromApi } from "@/lib/auth";
+import {
+  GLASS_CARD,
+  PRIMARY_BUTTON,
+  SMALL_BUTTON,
+  INPUT_CLASS,
+  T_PAGE_TITLE,
+  T_SECTION,
+  T_LABEL,
+  T_BODY,
+  T_CAPTION,
+  TABLE_HEADER,
+  TABLE_ROW,
+  TABLE_CELL,
+} from "@/lib/ui-tokens";
+import SelectDark from "@/components/SelectDark";
+
+/** Where every NTE case is, who has it, and whether it is late.
+ *
+ *  Owner, 2026-12-11: a request for a notice went in and nobody could tell what
+ *  happened to it. 51 notices were open, 42 with no explanation, 9 explained and
+ *  never decided, and the requests carried no owner and no due date. This page
+ *  is the one place that answers "where is it now" for every case.
+ *
+ *  One of three people decides whether a notice goes out and names the HR
+ *  person who issues it. Everyone else with the page sees the cases they
+ *  reported, so a store manager can follow their own reports.
+ *
+ *  Deadlines count business days (Mon–Fri, public holidays excluded); the
+ *  backend works them out, this page only shows them.
+ */
+
+type StageKey = "decide" | "issue" | "explain" | "close";
+
+type Stage = {
+  key: StageKey;
+  step: string;
+  label: string;
+  who: string;
+  open: number;
+  overdue: number;
+  avg_days_waiting: number | null;
+};
+
+type Case = {
+  kind: "request" | "notice";
+  id: string;
+  request_id: string;
+  nte_id: string;
+  city: string;
+  staff_name: string;
+  branch: string;
+  case_type: string;
+  violation_code: string;
+  reason: string;
+  requested_by: string;
+  source: string;
+  stage: StageKey;
+  step: string;
+  stage_label: string;
+  owner: string;
+  since: string | null;
+  due: string | null;
+  days_waiting: number | null;
+  days_overdue: number;
+  overdue: boolean;
+};
+
+type Closed = {
+  kind: "request" | "notice";
+  id: string;
+  city: string;
+  staff_name: string;
+  requested_by: string | null;
+  status: string;
+  outcome: string;
+  note: string | null;
+  closed_by: string | null;
+  closed_at: string | null;
+};
+
+type Tally = { name: string; open: number; overdue: number };
+
+type Monitor = {
+  city: string;
+  today: string;
+  scope: "all" | "mine";
+  can_decide: boolean;
+  deadlines: Record<StageKey, number>;
+  summary: { open: number; overdue: number; closed_30d: number };
+  by_stage: Stage[];
+  by_owner: Tally[];
+  by_branch: Tally[];
+  cases: Case[];
+  closed: Closed[];
+};
+
+type Config = {
+  can_decide: boolean;
+  deciders: string[];
+  assignees: string[];
+  decisions: { key: string; label: string }[];
+};
+
+type Draft = { decision: string; assigned_to: string; note: string };
+
+const DUE_RULE: Record<StageKey, (d: Record<StageKey, number>) => string> = {
+  decide: (d) => `Due ${d.decide} business day after the report`,
+  issue: (d) => `Due ${d.issue} business days after it is assigned`,
+  explain: (d) => `Due ${d.explain} business days after issue (2 to acknowledge + 5 to explain)`,
+  close: (d) => `Due ${d.close} business days after the explanation`,
+};
+
+const OUTCOME_LABEL: Record<string, string> = {
+  COACHING: "Coaching only — no notice",
+  RECORD_ONLY: "Record only — no notice",
+  REJECT: "Rejected",
+  RESOLVED: "Closed",
+  WITHDRAWN: "Withdrawn",
+};
+
+function fmt(d: string | null | undefined): string {
+  if (!d) return "—";
+  const dt = new Date(`${d.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return d;
+  return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function LateBadge({ c }: { c: Case }) {
+  if (!c.due) return <span className={T_CAPTION}>—</span>;
+  if (c.overdue) {
+    return (
+      <span className="whitespace-nowrap rounded-md bg-red-500/15 px-2 py-0.5 text-xs font-semibold text-red-300">
+        {c.days_overdue} day{c.days_overdue === 1 ? "" : "s"} late
+      </span>
+    );
+  }
+  return <span className="whitespace-nowrap text-xs text-zinc-300">due {fmt(c.due)}</span>;
+}
+
+export default function NteMonitorPage() {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+  const [city, setCity] = useState<"manila" | "dubai" | "all">("manila");
+  const [data, setData] = useState<Monitor | null>(null);
+  const [config, setConfig] = useState<Config | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [ok, setOk] = useState("");
+  const [stageFilter, setStageFilter] = useState<StageKey | "">("");
+  const [openRow, setOpenRow] = useState<string>("");
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const raw = getAuth();
+      if (!raw?.hasSession && !raw?.accessToken) {
+        router.replace("/login?next=/admin/employee-cases/monitor");
+        return;
+      }
+      const resolved = (await refreshAuthFromApi(raw)) || raw;
+      const role = String(resolved?.role || "").toUpperCase();
+      const allowed =
+        ["ADMIN", "HQ", "HR_MANAGER", "MANILA_MANAGEMENT", "MANILA_MANAGER"].includes(role) ||
+        hasPermission("channel.admin.employee_cases.view", resolved);
+      if (!allowed) {
+        router.replace("/week");
+        return;
+      }
+      if (!cancelled) {
+        if (String(resolved?.city || "").toLowerCase() === "dubai") setCity("dubai");
+        setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  const load = useCallback(async () => {
+    const auth = getAuth();
+    if (!auth) return;
+    setLoading(true);
+    setError("");
+    try {
+      const headers = getAuthHeaders(auth) as Record<string, string>;
+      const [m, c] = await Promise.all([
+        fetch(`/api/admin/cases/monitor?city=${city}`, { headers, cache: "no-store" }),
+        fetch(`/api/admin/cases/triage-config`, { headers, cache: "no-store" }),
+      ]);
+      if (!m.ok) throw new Error(`Could not load the cases (${m.status})`);
+      setData((await m.json()) as Monitor);
+      if (c.ok) setConfig((await c.json()) as Config);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [city]);
+
+  useEffect(() => {
+    if (ready) void load();
+  }, [ready, load]);
+
+  const post = async (path: string, body: object, done: string) => {
+    const auth = getAuth();
+    if (!auth) return;
+    setBusy(path);
+    setError("");
+    setOk("");
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { ...(getAuthHeaders(auth) as Record<string, string>), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((j as { detail?: string }).detail || `HTTP ${res.status}`);
+      setOk(done);
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const draftOf = (id: string): Draft => drafts[id] || { decision: "NTE", assigned_to: "", note: "" };
+  const setDraft = (id: string, patch: Partial<Draft>) =>
+    setDrafts((d) => ({ ...d, [id]: { ...draftOf(id), ...patch } }));
+
+  const decide = (c: Case) => {
+    const d = draftOf(c.request_id);
+    if (d.decision === "NTE" && !d.assigned_to) {
+      setError("Choose the HR person who will issue the notice.");
+      return;
+    }
+    if (d.decision === "REJECT" && !d.note.trim()) {
+      setError("Say why the request is rejected — the person who filed it will read it.");
+      return;
+    }
+    const label = config?.decisions.find((x) => x.key === d.decision)?.label || d.decision;
+    void post(`/api/admin/cases/requests/${c.request_id}/triage`, d, `${c.staff_name}: ${label}.`);
+  };
+
+  const all = data?.scope === "all";
+  const canDecide = !!(data?.can_decide && config?.can_decide);
+  const toDecide = useMemo(() => (data?.cases || []).filter((c) => c.stage === "decide"), [data]);
+  const shown = useMemo(
+    () =>
+      (data?.cases || []).filter(
+        (c) => (!stageFilter || c.stage === stageFilter) && !(canDecide && c.stage === "decide" && !stageFilter)
+      ),
+    [data, stageFilter, canDecide]
+  );
+  const assigneeOptions = [
+    { value: "", label: "Who issues it…" },
+    ...(config?.assignees || []).map((n) => ({ value: n, label: n })),
+  ];
+
+  if (!ready) return null;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5 px-4 py-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className={T_PAGE_TITLE}>{all || !data ? "NTE Cases" : "My NTE Reports"}</h2>
+          <p className={`${T_BODY} mt-1 max-w-2xl`}>
+            {all || !data
+              ? "Every notice from report to close: which stage it is at, who has it, and whether it is past its deadline."
+              : "The staff issues you reported: whether a notice went out, whether the employee has answered, and what was decided."}
+          </p>
+          <p className={`${T_CAPTION} mt-1`}>
+            Deadlines count business days — Monday to Friday, public holidays excluded.
+            {config?.deciders?.length ? ` Whether a notice goes out is decided by ${config.deciders.join(", ")}.` : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {all && (
+            <div className="flex overflow-hidden rounded-xl border border-white/10">
+              {(["manila", "dubai", "all"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCity(c)}
+                  className={`px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                    city === c ? "bg-white/15 text-white" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {c === "all" ? "Both" : c}
+                </button>
+              ))}
+            </div>
+          )}
+          <Link href="/admin/employee-cases?tab=request" className={`${PRIMARY_BUTTON} flex items-center gap-1.5 text-sm`}>
+            <Plus className="h-4 w-4" /> Report a staff issue
+          </Link>
+          <button type="button" onClick={() => void load()} className={`${SMALL_BUTTON} flex items-center gap-1.5`}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-950/20 px-4 py-3 text-sm text-red-300">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
+        </div>
+      )}
+      {ok && (
+        <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-4 py-3 text-sm text-emerald-300">
+          <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" /> {ok}
+        </div>
+      )}
+
+      {data && (
+        <>
+          <p className={T_BODY}>
+            <span className={data.summary.overdue ? "font-semibold text-red-300" : "font-semibold text-white"}>
+              {data.summary.overdue} of {data.summary.open}
+            </span>{" "}
+            open case{data.summary.open === 1 ? "" : "s"} past the deadline · {data.summary.closed_30d} closed in the
+            last 30 days
+          </p>
+
+          {/* The four stages — click one to list only its cases */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {data.by_stage.map((s) => {
+              const active = stageFilter === s.key;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => setStageFilter(active ? "" : s.key)}
+                  className={`${GLASS_CARD} space-y-1.5 p-4 text-left transition-colors ${
+                    active ? "ring-1 ring-sky-400/60" : "hover:border-white/20"
+                  }`}
+                >
+                  <p className={T_CAPTION}>
+                    {s.step} · {s.who}
+                  </p>
+                  <p className={`${T_LABEL} text-white`}>{s.label}</p>
+                  <p className="flex items-baseline gap-2">
+                    <span className="text-2xl font-semibold tabular-nums text-white">{s.open}</span>
+                    {s.overdue > 0 && (
+                      <span className="text-sm font-semibold tabular-nums text-red-300">{s.overdue} late</span>
+                    )}
+                  </p>
+                  <p className={T_CAPTION}>
+                    {DUE_RULE[s.key](data.deadlines)}
+                    {s.avg_days_waiting != null ? ` · waiting ${s.avg_days_waiting} days on average` : ""}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* ① Decide — only for the three who decide */}
+          {canDecide && toDecide.length > 0 && !stageFilter && (
+            <div className={`${GLASS_CARD} space-y-3 p-5`}>
+              <div>
+                <p className={T_SECTION}>① Decide ({toDecide.length})</p>
+                <p className={T_CAPTION}>
+                  Choose what happens to each report. With &ldquo;Issue a notice&rdquo;, name who issues it: it is due{" "}
+                  {data.deadlines.issue} business days later. Nothing reaches the employee until it is issued.
+                </p>
+              </div>
+              {toDecide.map((c) => {
+                const d = draftOf(c.request_id);
+                const path = `/api/admin/cases/requests/${c.request_id}/triage`;
+                return (
+                  <div key={c.id} className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className={`${T_BODY} font-semibold text-white`}>
+                          {c.staff_name}
+                          {c.branch ? <span className="ml-2 text-xs font-normal text-zinc-400">{c.branch}</span> : null}
+                          {c.city && city === "all" ? (
+                            <span className="ml-2 text-xs font-normal uppercase text-sky-300">{c.city}</span>
+                          ) : null}
+                        </p>
+                        <p className={T_CAPTION}>
+                          Reported by {c.requested_by || "—"} on {fmt(c.since)}
+                          {c.violation_code ? ` · ${c.violation_code}` : ""}
+                        </p>
+                      </div>
+                      <LateBadge c={c} />
+                    </div>
+                    <p className={`${T_CAPTION} whitespace-pre-wrap`}>{c.reason}</p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+                      <SelectDark
+                        value={d.decision}
+                        onChange={(v) => setDraft(c.request_id, { decision: v })}
+                        options={(config?.decisions || []).map((x) => ({ value: x.key, label: x.label }))}
+                      />
+                      {d.decision === "NTE" ? (
+                        <SelectDark
+                          value={d.assigned_to}
+                          onChange={(v) => setDraft(c.request_id, { assigned_to: v })}
+                          options={assigneeOptions}
+                        />
+                      ) : (
+                        <div className="hidden sm:block" />
+                      )}
+                      <input
+                        className={INPUT_CLASS}
+                        placeholder={d.decision === "REJECT" ? "Why (required)" : "Note (optional)"}
+                        value={d.note}
+                        onChange={(e) => setDraft(c.request_id, { note: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy === path}
+                        onClick={() => decide(c)}
+                        className={`${PRIMARY_BUTTON} text-sm disabled:opacity-40`}
+                      >
+                        {busy === path ? "Saving…" : "Save decision"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Every open case */}
+          <div className={`${GLASS_CARD} space-y-3 p-5`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className={T_SECTION}>
+                {stageFilter
+                  ? `${data.by_stage.find((s) => s.key === stageFilter)?.label} (${shown.length})`
+                  : `Open cases (${shown.length})`}
+              </p>
+              {stageFilter && (
+                <button type="button" className={`${SMALL_BUTTON} text-xs`} onClick={() => setStageFilter("")}>
+                  Show every stage
+                </button>
+              )}
+            </div>
+            {shown.length === 0 ? (
+              <p className={`${T_BODY} py-4 text-center`}>
+                {loading ? "Loading…" : all ? "Nothing open here." : "You have no open reports."}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-sm">
+                  <thead>
+                    <tr className={TABLE_HEADER}>
+                      <th className={`${TABLE_CELL} text-left`}>Employee</th>
+                      <th className={`${TABLE_CELL} text-left`}>Stage</th>
+                      <th className={`${TABLE_CELL} text-left`}>With</th>
+                      <th className={`${TABLE_CELL} text-left`}>Since</th>
+                      <th className={`${TABLE_CELL} text-left`}>Deadline</th>
+                      <th className={`${TABLE_CELL} text-left`}>Reported by</th>
+                      <th className={`${TABLE_CELL}`} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((c) => {
+                      const expanded = openRow === c.id;
+                      const reassignPath = `/api/admin/cases/requests/${c.request_id}/reassign`;
+                      return (
+                        <Fragment key={c.id}>
+                          <tr
+                            className={`${TABLE_ROW} cursor-pointer`}
+                            onClick={() => setOpenRow(expanded ? "" : c.id)}
+                          >
+                            <td className={TABLE_CELL}>
+                              <span className="font-medium text-white">{c.staff_name}</span>
+                              <span className="ml-2 text-xs text-zinc-400">
+                                {[c.branch, city === "all" ? c.city : ""].filter(Boolean).join(" · ")}
+                              </span>
+                            </td>
+                            <td className={TABLE_CELL}>
+                              <span className="text-zinc-400">{c.step}</span> {c.stage_label}
+                            </td>
+                            <td className={TABLE_CELL}>
+                              {c.owner === "Unassigned" ? <span className="text-amber-300">Unassigned</span> : c.owner || "—"}
+                            </td>
+                            <td className={`${TABLE_CELL} tabular-nums`}>
+                              {fmt(c.since)}
+                              {c.days_waiting != null && <span className="ml-1 text-xs text-zinc-400">({c.days_waiting}d)</span>}
+                            </td>
+                            <td className={TABLE_CELL}>
+                              <LateBadge c={c} />
+                            </td>
+                            <td className={TABLE_CELL}>{c.requested_by || <span className="text-zinc-500">—</span>}</td>
+                            <td className={`${TABLE_CELL} text-right`}>
+                              <ChevronRight className={`inline h-4 w-4 text-zinc-500 transition-transform ${expanded ? "rotate-90" : ""}`} />
+                            </td>
+                          </tr>
+                          {expanded && (
+                            <tr className="border-b border-white/5">
+                              <td colSpan={7} className="space-y-3 px-4 pb-4 pt-1">
+                                <p className={`${T_CAPTION} whitespace-pre-wrap`}>
+                                  {c.violation_code ? `${c.violation_code} · ` : ""}
+                                  {c.reason || "No reason on file."}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {canDecide && c.stage === "issue" && c.request_id && (
+                                    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                      <span className={T_CAPTION}>Hand to</span>
+                                      <div className="w-48">
+                                        <SelectDark
+                                          value=""
+                                          onChange={(v) =>
+                                            v && void post(reassignPath, { assigned_to: v }, `${c.staff_name}: now with ${v}.`)
+                                          }
+                                          options={assigneeOptions}
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+                                  {all && (
+                                    <Link
+                                      href={`/admin/employee-cases?tab=${c.stage === "issue" ? "pending" : "history"}`}
+                                      className={`${SMALL_BUTTON} text-xs`}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {c.stage === "issue" ? "Issue it in Notice to Explain" : "Open in Case History"}
+                                    </Link>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Who has them, and where */}
+          {all && (data.by_owner.length > 0 || data.by_branch.length > 0) && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {([
+                ["With", data.by_owner],
+                ["Store", data.by_branch],
+              ] as [string, Tally[]][]).map(([title, rows]) => (
+                <div key={title} className={`${GLASS_CARD} p-5`}>
+                  <p className={`${T_SECTION} mb-2`}>By {title.toLowerCase()}</p>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className={TABLE_HEADER}>
+                        <th className={`${TABLE_CELL} text-left`}>{title}</th>
+                        <th className={`${TABLE_CELL} text-right`}>Open</th>
+                        <th className={`${TABLE_CELL} text-right`}>Late</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r.name} className={TABLE_ROW}>
+                          <td className={TABLE_CELL}>{r.name}</td>
+                          <td className={`${TABLE_CELL} text-right tabular-nums`}>{r.open}</td>
+                          <td className={`${TABLE_CELL} text-right tabular-nums ${r.overdue ? "text-red-300" : ""}`}>
+                            {r.overdue}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* What was decided recently */}
+          <div className={`${GLASS_CARD} space-y-2 p-5`}>
+            <p className={T_SECTION}>Closed in the last 30 days ({data.closed.length})</p>
+            {data.closed.length === 0 ? (
+              <p className={T_CAPTION}>Nothing closed in the last 30 days.</p>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {data.closed.map((c) => (
+                  <div key={`${c.kind}-${c.id}`} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <p className={`${T_BODY} text-white`}>
+                        {c.staff_name}{" "}
+                        <span className="text-xs text-zinc-400">
+                          · {OUTCOME_LABEL[c.outcome] || c.outcome}
+                          {c.closed_by ? ` by ${c.closed_by}` : ""}
+                        </span>
+                      </p>
+                      {c.note && <p className={`${T_CAPTION} whitespace-pre-wrap`}>{c.note}</p>}
+                    </div>
+                    <span className={`${T_CAPTION} tabular-nums`}>{fmt(c.closed_at)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
