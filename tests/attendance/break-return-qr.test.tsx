@@ -181,4 +181,19 @@ describe("Break start QR", () => {
     expect(await screen.findByText(/cannot confirm your own break start/)).toBeTruthy();
     expect(screen.queryByText("Confirm the start")).toBeNull();
   });
+
+  // Yusuke Uejima, 2026-12-11: a QR sent by chat could be confirmed from
+  // anywhere. The page sends where the phone is; the server refuses outside.
+  it("sends the phone's location with the confirmation", async () => {
+    search = new URLSearchParams("t=TOK123");
+    const geo = { getCurrentPosition: vi.fn((ok: PositionCallback) =>
+      ok({ coords: { latitude: 14.6114, longitude: 121.0517 } } as GeolocationPosition)) };
+    Object.defineProperty(navigator, "geolocation", { value: geo, configurable: true });
+    mockFetch.mockImplementation(() => ok({ detail: "You are 2200 m from CUB. A return is confirmed in person, at the store (within 150 m)." }, 403));
+    render(<BreakApprovePage />);
+    expect(await screen.findByText(/2200 m from CUB/)).toBeTruthy();
+    const call = mockFetch.mock.calls.find((c) => String(c[0]).includes("/break-return/approve"))!;
+    expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({ token: "TOK123", lat: 14.6114, lng: 121.0517 });
+    Object.defineProperty(navigator, "geolocation", { value: undefined, configurable: true });
+  });
 });

@@ -81,6 +81,7 @@ const EVENT_LABEL: Record<string, string> = {
   outside: "Return pressed outside the store", alert65: "Over Break alert", alert90: "Serious Over Break",
   concurrency: "Started a break over the branch's limit", resolved: "Closed by hand",
   start_moved: "Start moved back by the PIC", start_unconfirmed: "Break start not confirmed",
+  no_location: "Confirmed with the phone's location off",
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -314,6 +315,108 @@ function EventList({ rows }: { rows: EventRow[] }) {
 
 // ── Record ─────────────────────────────────────────────────────────────────
 
+interface DayBreak {
+  break_id: string; staff_name: string; branch_code: string;
+  break_in_at: string; break_out_at: string | null; on_break: boolean;
+  minutes: number; allowance_min: number; over_min: number; over: boolean;
+  start_qr: boolean; start_confirmed_by: string | null; start_earlier_min: number | null; start_no_location: boolean;
+  approved_by: string | null; end_basis: string | null; approve_no_location: boolean;
+  out_outside: boolean | null; out_dist_m: number | null;
+}
+interface DayData { date: string; today: string; breaks: DayBreak[] }
+
+const BASIS_LABEL: Record<string, string> = { self: "self", resolved: "closed by hand" };
+
+/**
+ * Every break of one day, ended or not (Yusuke Uejima, 2026-12-11: once
+ * someone pressed Break Out their break left the board and could not be
+ * looked up).
+ */
+function DayList({ city }: { city: string }) {
+  const [date, setDate] = useState("");
+  const [data, setData] = useState<DayData | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setData(null); setError("");
+    call<DayData>(`/api/admin/breaks/day?city=${city}${date ? `&date=${date}` : ""}`).then(setData)
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load."));
+  }, [city, date]);
+  const byBranch = useMemo(() => {
+    const m = new Map<string, DayBreak[]>();
+    for (const b of data?.breaks ?? []) m.set(b.branch_code, [...(m.get(b.branch_code) ?? []), b]);
+    return [...m.entries()];
+  }, [data]);
+  const shown = date || data?.date || "";
+  return (
+    <div className={`${GLASS_CARD} p-4`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className={T_SECTION}>Breaks on {data && shown === data.today ? `today (${shown.slice(5)})` : shown.slice(5) || "…"}</h3>
+        <input type="date" aria-label="Day" className={`${INPUT_CLASS} max-w-[170px]`} value={shown}
+          max={data?.today} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      <p className="mt-0.5 text-[11px] text-zinc-500">Everyone&rsquo;s Break In and Break Out for the day, including breaks that have ended. Back office is not listed.</p>
+      {error && <p className="mt-3 text-xs text-red-300">{error}</p>}
+      {!data && !error && <p className="mt-3 text-xs text-zinc-600">Loading…</p>}
+      {data && data.breaks.length === 0 && <p className="mt-3 text-xs text-zinc-600">No breaks recorded on this day.</p>}
+      {byBranch.map(([branch, rows]) => (
+        <div key={branch} className="mt-4">
+          <p className="text-xs font-semibold text-zinc-300">{branch} <span className="font-normal text-zinc-500">· {rows.length}</span></p>
+          <div className="mt-1.5 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-xs">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wide text-zinc-500">
+                  <th className="py-1 pr-2 font-medium">Name</th>
+                  <th className="py-1 pr-2 font-medium">In</th>
+                  <th className="py-1 pr-2 font-medium">Out</th>
+                  <th className="py-1 pr-2 text-right font-medium">Min</th>
+                  <th className="py-1 pr-2 font-medium">Start confirmed</th>
+                  <th className="py-1 font-medium">Return confirmed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((b) => (
+                  <tr key={b.break_id} data-testid="day-break" className={`border-t border-white/5 ${b.over ? "text-red-200" : "text-zinc-300"}`}>
+                    <td className="py-1.5 pr-2">{b.staff_name}</td>
+                    <td className="py-1.5 pr-2 tabular-nums">{hm(b.break_in_at)}</td>
+                    <td className="py-1.5 pr-2 tabular-nums">{b.on_break ? <span className="text-amber-300">on break</span> : hm(b.break_out_at)}</td>
+                    <td className="py-1.5 pr-2 text-right tabular-nums">
+                      {b.minutes}
+                      {b.over && <span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] text-red-200">+{b.over_min}</span>}
+                    </td>
+                    <td className="py-1.5 pr-2 text-zinc-400">
+                      {b.start_confirmed_by ? (
+                        <span className="inline-flex items-center gap-1">
+                          {b.start_confirmed_by}
+                          {!!b.start_earlier_min && <span className="text-amber-300">−{b.start_earlier_min}m</span>}
+                          {b.start_no_location && <span role="img" aria-label="location off" title="Confirmed with the phone's location off"><MapPinOff className="h-3 w-3 text-amber-300" /></span>}
+                        </span>
+                      ) : b.start_qr ? <span className="text-amber-300">not confirmed</span> : "—"}
+                    </td>
+                    <td className="py-1.5 text-zinc-400">
+                      {b.approved_by && b.end_basis !== "resolved" ? (
+                        <span className="inline-flex items-center gap-1">
+                          {b.approved_by}
+                          {b.approve_no_location && <span role="img" aria-label="location off" title="Confirmed with the phone's location off"><MapPinOff className="h-3 w-3 text-amber-300" /></span>}
+                        </span>
+                      ) : b.end_basis ? (BASIS_LABEL[b.end_basis] ?? b.end_basis) : "—"}
+                      {b.out_outside && <span className="ml-1 text-amber-300">· pressed {b.out_dist_m} m away</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+      {byBranch.length > 0 && (
+        <p className="mt-3 flex items-center gap-1 text-[10px] text-zinc-600">
+          Red: over the allowance + tolerance. <MapPinOff className="h-3 w-3" /> confirmed with the phone&rsquo;s location off.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function HistoryTab({ city }: { city: string }) {
   const [days, setDays] = useState("14");
   const [data, setData] = useState<History | null>(null);
@@ -329,6 +432,7 @@ function HistoryTab({ city }: { city: string }) {
         <SelectDark className="max-w-[160px]" value={days} onChange={setDays}
           options={[{ value: "7", label: "Last 7 days" }, { value: "14", label: "Last 14 days" }, { value: "30", label: "Last 30 days" }]} />
       </div>
+      <DayList city={city} />
       {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</div>}
       {!data ? <div className={`${GLASS_CARD} py-10 text-center text-zinc-500`}>Loading…</div> : (
         <>
@@ -365,7 +469,7 @@ function HistoryTab({ city }: { city: string }) {
             </div>
           )}
           <div className={`${GLASS_CARD} p-4`}>
-            <h3 className={T_SECTION}>Returns outside the store, starts moved back, breaks over the limit, closed by hand</h3>
+            <h3 className={T_SECTION}>Returns outside the store, starts moved back, breaks over the limit, closed by hand, confirmed with location off</h3>
             {data.events.length ? <EventList rows={data.events} /> : <p className="mt-3 text-xs text-zinc-600">Nothing recorded.</p>}
           </div>
         </>

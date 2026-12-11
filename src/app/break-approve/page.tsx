@@ -31,6 +31,27 @@ interface Approved {
   grace_min: number;
 }
 
+/**
+ * Where the phone is. Confirming is in person, so the server refuses a phone
+ * outside the store (Yusuke Uejima, 2026-12-11: a QR sent by chat could be
+ * confirmed from anywhere). No location -- GPS off or refused -- goes through
+ * and the record says so, so nobody is left stuck on break.
+ */
+function whereAmI(timeoutMs = 8000): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    const geo = typeof navigator !== "undefined" ? navigator.geolocation : undefined;
+    if (!geo) { resolve(null); return; }
+    let settled = false;
+    const finish = (v: { lat: number; lng: number } | null) => { if (!settled) { settled = true; resolve(v); } };
+    const timer = setTimeout(() => finish(null), timeoutMs + 500);
+    geo.getCurrentPosition(
+      (p) => { clearTimeout(timer); finish({ lat: p.coords.latitude, lng: p.coords.longitude }); },
+      () => { clearTimeout(timer); finish(null); },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30000 },
+    );
+  });
+}
+
 const hm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 interface StartPreview {
@@ -92,10 +113,11 @@ function StartInner({ token }: { token: string }) {
     if (!a) return;
     setBusy(true); setError("");
     try {
+      const here = await whereAmI();
       const res = await fetch("/api/attendance/break-start/approve", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", ...getAuthHeaders(a) },
-        body: JSON.stringify({ token, earlier_min: earlier }),
+        body: JSON.stringify({ token, earlier_min: earlier, ...(here ?? {}) }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((j as { detail?: string }).detail || `Could not confirm (${res.status}).`);
@@ -200,10 +222,11 @@ function ReturnInner({ token }: { token: string }) {
     sent.current = true;
     void (async () => {
       try {
+        const here = await whereAmI();
         const res = await fetch("/api/attendance/break-return/approve", {
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", ...getAuthHeaders(a) },
-          body: JSON.stringify({ token }),
+          body: JSON.stringify({ token, ...(here ?? {}) }),
         });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error((j as { detail?: string }).detail || `Could not confirm (${res.status}).`);
@@ -223,6 +246,7 @@ function ReturnInner({ token }: { token: string }) {
           <div className="flex flex-col items-center gap-3 py-6 text-zinc-300">
             <Loader2 className="h-8 w-8 animate-spin" />
             <p>Confirming the return…</p>
+            <p className="text-xs text-zinc-500">Checking you are at the store — allow location if asked.</p>
           </div>
         )}
         {state === "done" && result && (

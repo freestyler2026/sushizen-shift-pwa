@@ -120,4 +120,40 @@ describe("Break Monitor", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     expect(calls.find((c) => c.method === "PUT")!.body.extra_recipients).toEqual(["Yusuke Uejima"]);
   });
+
+  // Yusuke Uejima, 2026-12-11: once someone pressed Break Out their break left
+  // the board and could not be looked up.
+  it("lists every break of the day on Record, ended or not, and looks back by date", async () => {
+    const DAY = (d: string) => ({ ok: true, city: "manila", date: d, today: "2026-12-11", tolerance_min: 5, breaks: d === "2026-12-11" ? [
+      { break_id: "d1", staff_name: "Mika", branch_code: "CUB", break_in_at: "2026-12-11T05:00:00Z", break_out_at: "2026-12-11T05:55:00Z",
+        on_break: false, minutes: 55, allowance_min: 60, over_min: 0, over: false, start_qr: true, start_confirmed_by: "Rica",
+        start_earlier_min: 10, start_no_location: false, approved_by: "Hidenobu Yuzawa", end_basis: "request",
+        approve_no_location: true, out_outside: false, out_dist_m: 3 },
+      { break_id: "d2", staff_name: "Leo", branch_code: "CK", break_in_at: "2026-12-11T06:00:00Z", break_out_at: null,
+        on_break: true, minutes: 80, allowance_min: 60, over_min: 20, over: true, start_qr: false, start_confirmed_by: null,
+        start_earlier_min: null, start_no_location: false, approved_by: null, end_basis: null,
+        approve_no_location: false, out_outside: null, out_dist_m: null },
+    ] : [] });
+    mockFetch.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.includes("/breaks/day")) return ok(DAY(new URL(u, "http://x").searchParams.get("date") || "2026-12-11"));
+      if (u.includes("/breaks/history")) return ok({ ok: true, city: "manila", from: "2026-11-28", to: "2026-12-11",
+        overbreaks: [], repeat: [], events: [], unconfirmed_starts: [] });
+      if (u.includes("/breaks/live")) return ok(LIVE);
+      return ok({ ok: true });
+    });
+    render(<BreakMonitorPage />);
+    fireEvent.click(await screen.findByText("Record"));
+    expect(await screen.findByText(/Breaks on today \(12-11\)/)).toBeTruthy();
+    const rows = await screen.findAllByTestId("day-break");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText("Mika")).toBeTruthy();
+    expect(screen.getByText("Mika")).toBeTruthy();
+    expect(screen.getByText("Hidenobu Yuzawa")).toBeTruthy();
+    expect(screen.getByText("on break")).toBeTruthy();
+    expect(screen.getByText("+20")).toBeTruthy();
+    expect(screen.getAllByLabelText("location off")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-12-10" } });
+    expect(await screen.findByText("No breaks recorded on this day.")).toBeTruthy();
+  });
 });
