@@ -27,7 +27,8 @@ const LIVE = {
       { break_id: "b2", staff_name: "Ben", break_in_at: "2026-12-08T05:10:00Z", elapsed_min: 50, allowance_min: 60,
         state: "pending", return_requested_at: "2026-12-08T05:48:00Z", pending_min: 12, unconfirmed: true, outside: true, dist_m: 220 },
       { break_id: "b3", staff_name: "Cat", break_in_at: "2026-12-08T05:40:00Z", elapsed_min: 20, allowance_min: 60,
-        state: "ok", return_requested_at: null, pending_min: null, unconfirmed: false, outside: false, dist_m: 3 },
+        state: "ok", return_requested_at: null, pending_min: null, unconfirmed: false, outside: false, dist_m: 3,
+        start_unconfirmed: true, start_pressed_at: "2026-12-08T05:40:00Z" },
     ] },
     { branch_code: "TAFT", on_shift: 7, cap: null, over_cap: false, approval_required: false, on_break_count: 0, on_break: [] },
   ],
@@ -41,7 +42,9 @@ const SETTINGS = {
              { branch_code: "PAR", approval_required: true, max_on_break: 2, cap_mode: "warn" }],
   approvers: [{ branch_code: "PAR", weekday: null, start_hour: 0, end_hour: 24, primary_staff: "Rica", secondary_staff: "" }],
   extra_recipients: [], recipients: ["Cyrine Fernandez"],
-  rules: { grace_min: 10, tolerance_min: 5, serious_over_min: 30, default_break_min: 60 },
+  // HQ is registered in Dubai; the settings list them for Manila too.
+  people: ["Joel", "Rica", "Yusuke Uejima"],
+  rules: { grace_min: 10, tolerance_min: 5, serious_over_min: 30, default_break_min: 60, start_earlier_max_min: 60 },
 };
 const calls: { url: string; method: string; body: any }[] = [];
 
@@ -66,7 +69,8 @@ describe("Break Monitor", () => {
     expect(within(par).getByText("Over Break")).toBeTruthy();
     expect(within(par).getByText(/asked to return .* \(12 min ago\)/)).toBeTruthy();
     expect(within(par).getByText(/220 m from store/)).toBeTruthy();
-    expect(within(screen.getByTestId("branch-TAFT")).getByText(/QR return not switched on/)).toBeTruthy();
+    expect(within(screen.getByTestId("branch-TAFT")).getByText(/QR not switched on/)).toBeTruthy();
+    expect(within(par).getByTestId("start-unconfirmed")).toBeTruthy();
     expect(screen.getByText("Dan")).toBeTruthy();
     expect(screen.getByText("+35")).toBeTruthy();
     expect(screen.getByText(/alerts checked/)).toBeTruthy();
@@ -91,5 +95,29 @@ describe("Break Monitor", () => {
     const body = calls.find((c) => c.method === "PUT")!.body;
     expect(body.branches[0]).toMatchObject({ branch_code: "CK", approval_required: true, max_on_break: 3 });
     expect(body.approvers).toEqual([{ branch_code: "PAR", weekday: null, start_hour: 0, end_hour: 24, primary_staff: "Rica", secondary_staff: "" }]);
+  });
+
+  it("switches the start QR on for a branch (Yusuke Uejima, 2026-12-09)", async () => {
+    render(<BreakMonitorPage />);
+    fireEvent.click(await screen.findByText("Settings"));
+    fireEvent.click(await screen.findByLabelText("QR start at PAR"));
+    fireEvent.click(screen.getByText("Save settings"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    expect(calls.find((c) => c.method === "PUT")!.body.branches[1]).toMatchObject({ branch_code: "PAR", start_approval_required: true });
+  });
+
+  it("adds HQ registered in Dubai to the alert list, and refuses a name not on file", async () => {
+    render(<BreakMonitorPage />);
+    fireEvent.click(await screen.findByText("Settings"));
+    const box = await screen.findByLabelText("Add a person to tell");
+    fireEvent.change(box, { target: { value: "Nobody Here" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect(await screen.findByText(/is not on the staff list/)).toBeTruthy();
+    fireEvent.change(box, { target: { value: "yusuke uejima" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect(within(screen.getByTestId("extra-recipients")).getByText("Yusuke Uejima")).toBeTruthy();
+    fireEvent.click(screen.getByText("Save settings"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    expect(calls.find((c) => c.method === "PUT")!.body.extra_recipients).toEqual(["Yusuke Uejima"]);
   });
 });

@@ -673,9 +673,11 @@ export default function AttendancePage() {
           // A warning, never a refusal (owner, 2026-12-08): say how many were
           // already on break here when the branch has a cap.
           const cw = (verJson as { concurrency_warning?: { already_on_break: number; cap: number } | null })?.concurrency_warning;
-          if (cw) {
-            setSuccess(`Break started ✓ — ${cw.already_on_break} already on break here (limit ${cw.cap}). Your manager can see this.`);
-          }
+          const startQr = !!(verJson as { start_needs_qr?: boolean })?.start_needs_qr;
+          const parts = ["Break started ✓"];
+          if (startQr) parts.push("show the QR to your PIC to confirm the start");
+          if (cw) parts.push(`${cw.already_on_break} already on break here (limit ${cw.cap}). Your manager can see this.`);
+          if (parts.length > 1) setSuccess(parts.join(" — "));
         }
         if (action === "checkout") {
           setVisitPickerOpen(false);
@@ -899,6 +901,13 @@ export default function AttendancePage() {
   const onReturnConfirmed = useCallback((by: string | null | undefined) => {
     setSuccess(`Return confirmed${by ? ` by ${by}` : ""} ✓`);
     if (breakReminderRef.current) { clearTimeout(breakReminderRef.current); breakReminderRef.current = null; }
+    void fetchToday({ silent: true });
+  }, [fetchToday]);
+
+  const onStartConfirmed = useCallback((by: string | null | undefined, earlierMin: number) => {
+    setSuccess(earlierMin > 0
+      ? `Break start confirmed${by ? ` by ${by}` : ""} — moved back ${earlierMin} min ✓`
+      : `Break start confirmed${by ? ` by ${by}` : ""} ✓`);
     void fetchToday({ silent: true });
   }, [fetchToday]);
 
@@ -1997,6 +2006,7 @@ export default function AttendancePage() {
                   busy={busy}
                   onRequest={onRequestReturn}
                   onClosed={onReturnConfirmed}
+                  onStartConfirmed={onStartConfirmed}
                 >
                   <button
                     onClick={() => void doAction("break_out")}

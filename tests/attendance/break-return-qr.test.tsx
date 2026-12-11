@@ -116,3 +116,69 @@ describe("The page the PIC lands on after scanning", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });
+
+// The start, confirmed in person (Yusuke Uejima, 2026-12-09): somebody could
+// sit down for a break and press Break In twenty minutes later.
+describe("Break start QR", () => {
+  const pressed = new Date(Date.now() - 2 * 60000).toISOString();
+  const waiting = {
+    on_break: true, approval_required: false, break_id: "b1", start_qr: true, start_pressed_at: pressed,
+    start_token: "STK9", start_token_expires_at: new Date(Date.now() + 100000).toISOString(),
+    start_confirmed_at: null, approvers: [{ staff_name: "Rica PIC", as: "primary" }],
+  };
+
+  it("shows a start QR above the old Break Out until the PIC scans it", async () => {
+    mockFetch.mockImplementation(() => ok(waiting));
+    authed = { staffName: "Mark Staff", city: "manila" };
+    render(<BreakReturnPanel breakId="b1" busy={false} onRequest={vi.fn()} onClosed={vi.fn()}>{OLD}</BreakReturnPanel>);
+    const img = (await screen.findByAltText("Break start QR code")) as HTMLImageElement;
+    expect(atob(img.src.split(",")[1])).toBe(`${window.location.origin}/break-approve?s=STK9`);
+    expect(screen.getByText(/confirm your break start/)).toBeTruthy();
+    expect(screen.getByText("Break Out (Return to Work)")).toBeTruthy();
+  });
+
+  it("reloads the day when the start is confirmed and moved back", async () => {
+    let confirmed = false;
+    mockFetch.mockImplementation(() => ok(confirmed
+      ? { ...waiting, start_token: null, start_confirmed_at: new Date().toISOString(), start_confirmed_by: "Rica PIC", start_earlier_min: 15 }
+      : waiting));
+    const onStart = vi.fn();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BreakReturnPanel breakId="b1" busy={false} onRequest={vi.fn()} onClosed={vi.fn()} onStartConfirmed={onStart}>{OLD}</BreakReturnPanel>);
+    await screen.findByAltText("Break start QR code");
+    confirmed = true;
+    await act(async () => { vi.advanceTimersByTime(4500); });
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith("Rica PIC", 15));
+    expect(await screen.findByText(/moved back 15 min/)).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("lets the PIC confirm the press, or move the start back", async () => {
+    search = new URLSearchParams("s=STK9");
+    mockFetch.mockImplementation((url: string) => String(url).includes("/break-start/preview")
+      ? ok({ staff_name: "Mark Staff", branch_code: "PAR", pressed_at: "2026-12-09T05:20:00Z", minutes_ago: 1,
+             earliest_earlier_min: 20, can_confirm: true, why_not: null })
+      : ok({ ok: true, staff_name: "Mark Staff", pressed_at: "2026-12-09T05:20:00Z", break_in_at: "2026-12-09T05:05:00Z",
+             earlier_min: 15, confirmed_by: "Rica PIC" }));
+    render(<BreakApprovePage />);
+    expect(await screen.findByText("Mark Staff")).toBeTruthy();
+    expect(screen.queryByText(/30 min earlier/)).toBeNull();          // past the last break / clock-in
+    fireEvent.click(screen.getByText(/15 min earlier/));
+    fireEvent.click(screen.getByText(/Confirm — break from/));
+    expect(await screen.findByText(/break start is confirmed/)).toBeTruthy();
+    const call = mockFetch.mock.calls.find((c) => String(c[0]).includes("/break-start/approve"))!;
+    expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({ token: "STK9", earlier_min: 15 });
+    expect(screen.getByText(/Moved back 15 min/)).toBeTruthy();
+    expect(mockFetch.mock.calls.some((c) => String(c[0]).includes("/break-return/approve"))).toBe(false);
+  });
+
+  it("says why the staff member cannot confirm their own start", async () => {
+    search = new URLSearchParams("s=STK9");
+    mockFetch.mockImplementation(() => ok({ staff_name: "Rica PIC", branch_code: "PAR", pressed_at: "2026-12-09T05:20:00Z",
+      minutes_ago: 0, earliest_earlier_min: 60, can_confirm: false,
+      why_not: "You cannot confirm your own break start — ask the other person in charge." }));
+    render(<BreakApprovePage />);
+    expect(await screen.findByText(/cannot confirm your own break start/)).toBeTruthy();
+    expect(screen.queryByText("Confirm the start")).toBeNull();
+  });
+});

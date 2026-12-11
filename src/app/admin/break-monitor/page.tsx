@@ -23,10 +23,12 @@ interface OnBreak {
   break_id: string; staff_name: string; break_in_at: string; elapsed_min: number;
   allowance_min: number; state: State; return_requested_at: string | null;
   pending_min: number | null; unconfirmed: boolean; outside: boolean; dist_m: number | null;
+  start_unconfirmed?: boolean; start_confirmed_by?: string | null; start_earlier_min?: number | null;
+  start_pressed_at?: string | null;
 }
 interface Branch {
   branch_code: string; on_shift: number; on_break: OnBreak[]; on_break_count: number;
-  cap: number | null; over_cap: boolean; approval_required: boolean;
+  cap: number | null; over_cap: boolean; approval_required: boolean; start_approval_required?: boolean;
 }
 interface OverRow {
   break_id: string; staff_name: string; branch_code: string; work_date: string; break_in_at: string;
@@ -43,13 +45,22 @@ interface Live {
   alerts_last_checked?: string | null; alerts_error?: string | null;
   rules: { tolerance_min: number; grace_min: number; serious_over_min: number };
 }
-interface History { from: string; to: string; overbreaks: OverRow[]; repeat: { staff_name: string; times: number }[]; events: EventRow[] }
+interface UnconfirmedStart {
+  break_id: string; staff_name: string; branch_code: string; work_date: string; pressed_at: string;
+  break_out_at: string | null; minutes: number;
+}
+interface History {
+  from: string; to: string; overbreaks: OverRow[]; repeat: { staff_name: string; times: number }[]; events: EventRow[];
+  unconfirmed_starts?: UnconfirmedStart[];
+}
 interface ApproverRow { branch_code: string; weekday: number | null; start_hour: number; end_hour: number; primary_staff: string; secondary_staff: string }
 interface SettingsData {
   can_edit: boolean;
-  branches: { branch_code: string; approval_required: boolean; max_on_break: number | null; cap_mode: string; updated_by?: string | null }[];
+  branches: { branch_code: string; approval_required: boolean; start_approval_required: boolean; max_on_break: number | null; cap_mode: string; updated_by?: string | null }[];
   approvers: ApproverRow[]; extra_recipients: string[]; recipients: string[];
-  rules: { grace_min: number; tolerance_min: number; serious_over_min: number; default_break_min: number };
+  /** The city's staff plus HQ and HR wherever they are registered. */
+  people?: string[];
+  rules: { grace_min: number; tolerance_min: number; serious_over_min: number; default_break_min: number; start_earlier_max_min?: number };
 }
 
 const STATE_STYLE: Record<State, { chip: string; label: string }> = {
@@ -69,6 +80,7 @@ const hm = (iso: string | null) =>
 const EVENT_LABEL: Record<string, string> = {
   outside: "Return pressed outside the store", alert65: "Over Break alert", alert90: "Serious Over Break",
   concurrency: "Started a break over the branch's limit", resolved: "Closed by hand",
+  start_moved: "Start moved back by the PIC", start_unconfirmed: "Break start not confirmed",
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -186,8 +198,14 @@ function LiveTab({ city }: { city: string }) {
                     <p className="text-[11px] text-zinc-500">on break{b.cap ? " (limit)" : ""}</p>
                   </div>
                 </div>
-                {!b.approval_required && (
-                  <p className="mt-2 text-[11px] text-zinc-500">QR return not switched on — staff end their own break.</p>
+                {!b.approval_required && !b.start_approval_required && (
+                  <p className="mt-2 text-[11px] text-zinc-500">QR not switched on — staff start and end their own break.</p>
+                )}
+                {!b.approval_required && b.start_approval_required && (
+                  <p className="mt-2 text-[11px] text-zinc-500">QR start on, QR return off — staff end their own break.</p>
+                )}
+                {b.approval_required && !b.start_approval_required && (
+                  <p className="mt-2 text-[11px] text-zinc-500">QR return on, QR start off — the start is not confirmed.</p>
                 )}
                 <div className="mt-3 space-y-2">
                   {b.on_break.length === 0 && <p className="text-xs text-zinc-600">Nobody on break.</p>}
@@ -204,6 +222,10 @@ function LiveTab({ city }: { city: string }) {
                         <span>{STATE_STYLE[p.state].label}</span>
                         {p.return_requested_at && <span>asked to return {hm(p.return_requested_at)} ({p.pending_min} min ago)</span>}
                         {p.outside && <span className="flex items-center gap-0.5"><MapPinOff className="h-3 w-3" />{p.dist_m} m from store</span>}
+                        {p.start_unconfirmed && <span data-testid="start-unconfirmed" className="font-semibold text-amber-200">start not confirmed</span>}
+                        {!p.start_unconfirmed && p.start_confirmed_by && (
+                          <span>start confirmed by {p.start_confirmed_by}{p.start_earlier_min ? ` (moved back ${p.start_earlier_min} min from ${hm(p.start_pressed_at ?? null)})` : ""}</span>
+                        )}
                       </div>
                       {p.unconfirmed && data.can_resolve && (
                         <div className="mt-2 flex flex-wrap gap-2">
@@ -281,6 +303,9 @@ function EventList({ rows }: { rows: EventRow[] }) {
           {typeof e.detail?.dist_m === "number" && <span className="text-zinc-500">{String(e.detail.dist_m)} m away</span>}
           {typeof e.detail?.elapsed_min === "number" && <span className="text-zinc-500">{String(e.detail.elapsed_min)} min</span>}
           {typeof e.detail?.note === "string" && <span className="text-zinc-500">“{String(e.detail.note)}”</span>}
+          {typeof e.detail?.earlier_min === "number" && e.detail.earlier_min > 0 && (
+            <span className="text-zinc-500">{String(e.detail.earlier_min)} min earlier than pressed, by {String(e.detail.by ?? "")}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -322,8 +347,25 @@ function HistoryTab({ city }: { city: string }) {
             <h3 className={T_SECTION}>Over Breaks {data.from.slice(5)} – {data.to.slice(5)}</h3>
             <OverTable rows={[...data.overbreaks].reverse()} empty="No Over Breaks in this period." />
           </div>
+          {(data.unconfirmed_starts?.length ?? 0) > 0 && (
+            <div className={`${GLASS_CARD} p-4`}>
+              <h3 className={T_SECTION}>Break starts nobody confirmed</h3>
+              <p className="mt-0.5 text-[11px] text-zinc-500">At branches with QR start on: Break In was pressed but no PIC scanned the start QR. The break counts from the press.</p>
+              <ul className="mt-3 space-y-1.5">
+                {data.unconfirmed_starts!.map((u) => (
+                  <li key={u.break_id} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                    <span className="tabular-nums text-zinc-500">{String(u.work_date).slice(5, 10)}</span>
+                    <span className="text-zinc-200">{u.staff_name}</span>
+                    <span className="text-zinc-500">{u.branch_code}</span>
+                    <span className="text-amber-300">pressed {hm(u.pressed_at)}</span>
+                    <span className="text-zinc-500">{u.break_out_at ? `ended ${hm(u.break_out_at)} · ${u.minutes} min` : "still on break"}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className={`${GLASS_CARD} p-4`}>
-            <h3 className={T_SECTION}>Returns outside the store, breaks over the limit, closed by hand</h3>
+            <h3 className={T_SECTION}>Returns outside the store, starts moved back, breaks over the limit, closed by hand</h3>
             {data.events.length ? <EventList rows={data.events} /> : <p className="mt-3 text-xs text-zinc-600">Nothing recorded.</p>}
           </div>
         </>
@@ -338,7 +380,8 @@ function SettingsTab({ city }: { city: string }) {
   const [data, setData] = useState<SettingsData | null>(null);
   const [rows, setRows] = useState<ApproverRow[]>([]);
   const [branches, setBranches] = useState<SettingsData["branches"]>([]);
-  const [extra, setExtra] = useState("");
+  const [extra, setExtra] = useState<string[]>([]);
+  const [adding, setAdding] = useState("");
   const [names, setNames] = useState<string[]>([]);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
@@ -349,13 +392,27 @@ function SettingsTab({ city }: { city: string }) {
       const d = await call<SettingsData>(`/api/admin/breaks/settings?city=${city}`);
       setData(d); setBranches(d.branches);
       setRows(d.approvers.map((a) => ({ ...a, primary_staff: a.primary_staff || "", secondary_staff: a.secondary_staff || "" })));
-      setExtra(d.extra_recipients.join(", ")); setError("");
+      setExtra(d.extra_recipients); setError("");
+      // The city's staff plus HQ and HR wherever they are registered: Yusuke
+      // Uejima is on Dubai's list and could not find himself on Manila's.
+      if (d.people?.length) setNames(d.people);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load."); }
   }, [city]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    call<{ names?: string[] }>(`/api/staff/names?city=${city}`).then((d) => setNames(d.names || [])).catch(() => setNames([]));
+    call<{ names?: string[] }>(`/api/staff/names?city=${city}`)
+      .then((d) => setNames((prev) => (prev.length ? prev : d.names || []))).catch(() => {});
   }, [city]);
+
+  function addRecipient() {
+    const typed = adding.trim();
+    if (!typed) return;
+    const match = names.find((n) => n.toLowerCase() === typed.toLowerCase());
+    if (!match) { setError(`"${typed}" is not on the staff list. Pick a name from the suggestions.`); return; }
+    setError("");
+    setExtra((p) => (p.some((n) => n.toLowerCase() === match.toLowerCase()) ? p : [...p, match]));
+    setAdding("");
+  }
 
   const branchCodes = useMemo(() => branches.map((b) => b.branch_code), [branches]);
   const edit = !!data?.can_edit;
@@ -368,10 +425,15 @@ function SettingsTab({ city }: { city: string }) {
         body: JSON.stringify({
           branches,
           approvers: rows.filter((r) => r.primary_staff.trim() || r.secondary_staff.trim()),
-          extra_recipients: extra.split(",").map((s) => s.trim()).filter(Boolean),
+          // A name typed but not yet added is still meant: keep it.
+          extra_recipients: (() => {
+            const t = adding.trim().toLowerCase();
+            const m = t ? names.find((n) => n.toLowerCase() === t) : undefined;
+            return m && !extra.includes(m) ? [...extra, m] : extra;
+          })(),
         }),
       });
-      setData(d); setBranches(d.branches); setMsg("Saved.");
+      setData(d); setBranches(d.branches); setExtra(d.extra_recipients); setAdding(""); setMsg("Saved.");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save."); }
     finally { setSaving(false); }
   }
@@ -387,18 +449,29 @@ function SettingsTab({ city }: { city: string }) {
       <div className={`${GLASS_CARD} p-4`}>
         <h3 className={`${T_SECTION} flex items-center gap-2`}><ShieldCheck className="h-4 w-4" />Branches</h3>
         <p className="mt-0.5 text-[11px] text-zinc-500">
+          QR start on: after Break In the phone shows a QR and the person in charge scans it; they see when it was pressed and,
+          if the person was already on break, move the start back (up to {data.rules.start_earlier_max_min ?? 60} min).
           QR return on: staff cannot end their own break; the person in charge scans their QR. Confirmed within {data.rules.grace_min} min,
           the break ends at the request. Limit: how many may be on break at once — over it, a warning is shown and recorded.
         </p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-[11px] uppercase tracking-wide text-zinc-500">
-              <th className="px-2 py-1.5">Branch</th><th className="px-2 py-1.5">QR return</th><th className="px-2 py-1.5">On break at once (limit)</th>
+              <th className="px-2 py-1.5">Branch</th><th className="px-2 py-1.5">QR start</th><th className="px-2 py-1.5">QR return</th><th className="px-2 py-1.5">On break at once (limit)</th>
             </tr></thead>
             <tbody>
               {branches.map((b, i) => (
                 <tr key={b.branch_code} className="border-t border-white/5">
                   <td className="px-2 py-2 text-zinc-100">{b.branch_code}</td>
+                  <td className="px-2 py-2">
+                    <label className="flex items-center gap-2 text-xs text-zinc-300">
+                      <input type="checkbox" disabled={!edit} checked={!!b.start_approval_required}
+                        aria-label={`QR start at ${b.branch_code}`}
+                        onChange={(e) => setBranches((p) => p.map((x, j) => j === i ? { ...x, start_approval_required: e.target.checked } : x))}
+                        className="h-4 w-4 accent-amber-500" />
+                      {b.start_approval_required ? "On" : "Off"}
+                    </label>
+                  </td>
                   <td className="px-2 py-2">
                     <label className="flex items-center gap-2 text-xs text-zinc-300">
                       <input type="checkbox" disabled={!edit} checked={b.approval_required}
@@ -487,9 +560,29 @@ function SettingsTab({ city }: { city: string }) {
           HR and the back office always; add anyone else here. Each person turns alerts on with &ldquo;Get alerts on this device&rdquo;.
         </p>
         <p className="mt-2 text-xs text-zinc-300">Now: {data.recipients.join(", ") || "nobody"}</p>
-        <input disabled={!edit} value={extra} onChange={(e) => setExtra(e.target.value)} list="break-staff-names"
-          placeholder="Also tell (comma separated), e.g. Yusuke Uejima" aria-label="Also tell"
-          className={`${INPUT_CLASS} mt-2`} />
+        <p className="mt-3 text-[11px] uppercase tracking-wide text-zinc-500">Also tell</p>
+        <div className="mt-1.5 flex flex-wrap gap-2" data-testid="extra-recipients">
+          {extra.length === 0 && <span className="text-xs text-zinc-600">Nobody added.</span>}
+          {extra.map((n) => (
+            <span key={n} className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-zinc-200">
+              {n}
+              {edit && (
+                <button type="button" aria-label={`Remove ${n}`} onClick={() => setExtra((p) => p.filter((x) => x !== n))}
+                  className="text-zinc-500 hover:text-red-300">×</button>
+              )}
+            </span>
+          ))}
+        </div>
+        {edit && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input value={adding} onChange={(e) => setAdding(e.target.value)} list="break-staff-names"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addRecipient(); } }}
+              placeholder="Type a name, e.g. Yusuke Uejima" aria-label="Add a person to tell"
+              className={`${INPUT_CLASS} min-w-0 flex-1`} />
+            <button type="button" onClick={addRecipient} className={`${SECONDARY_BUTTON} text-xs`}>Add</button>
+          </div>
+        )}
+        {edit && <p className="mt-1.5 text-[11px] text-zinc-500">Then press Save settings.</p>}
       </div>
 
       {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</div>}
