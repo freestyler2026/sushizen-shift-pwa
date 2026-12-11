@@ -2829,13 +2829,13 @@ function PlansView({
   data,
   loading,
   onReload,
-  onNewPlan,
+  onOpenRequests,
   onClosePlan,
 }: {
   data: Overview | null;
   loading: boolean;
   onReload: () => void;
-  onNewPlan: () => void;
+  onOpenRequests: () => void;
   onClosePlan: (p: HiringPlan) => void;
 }) {
   if (loading && !data) return <p className={`${T_BODY} p-6`}>Loading…</p>;
@@ -2846,24 +2846,23 @@ function PlansView({
   return (
     <div className="space-y-6 p-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className={T_SECTION}>Hiring Plans</h2>
+        <h2 className={T_SECTION}>Recruitment overview</h2>
         <button className={SMALL_BUTTON} onClick={onReload}>
           <RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Reload
         </button>
-        <button
-          className={`${PRIMARY_BUTTON} ml-auto flex items-center gap-1.5`}
-          onClick={onNewPlan}
-        >
-          <Plus className="h-4 w-4" />
-          New Hiring Plan
+        {/* New hires are asked for in one place (owner, 2026-12-11): a plan
+            created requisitions with no approval, and none was ever made. */}
+        <button className={`${SECONDARY_BUTTON} ml-auto`} onClick={onOpenRequests}>
+          Hiring requests →
         </button>
       </div>
 
       {plans.length === 0 ? (
         <div className={`${GLASS_CARD} p-6`}>
           <p className={T_BODY}>
-            No active hiring plan. A plan is one store opening or expansion — its
-            roles, how many of each, and the date it has to be ready by.
+            Hires are asked for on the Requests tab — a store opening is one request
+            per role. Below: who is stuck, offers out, and openings nobody is in the
+            running for.
           </p>
         </div>
       ) : (
@@ -3048,163 +3047,6 @@ function PlansView({
         </div>
       </div>
     </div>
-  );
-}
-
-type PlanPositionDraft = { position: string; openings: string; priority: string };
-
-function NewPlanModal({
-  onSave,
-  onClose,
-  saving,
-}: {
-  onSave: (data: {
-    name: string; branch: string; opening_date: string;
-    positions: { position: string; openings: number; priority: string }[];
-  }) => Promise<string | null>;
-  onClose: () => void;
-  saving: boolean;
-}) {
-  const [name, setName] = useState("");
-  const [branch, setBranch] = useState("");
-  const [openingDate, setOpeningDate] = useState("");
-  const [rows, setRows] = useState<PlanPositionDraft[]>([
-    { position: "", openings: "1", priority: "normal" },
-  ]);
-  const [error, setError] = useState("");
-
-  const setRow = (i: number, patch: Partial<PlanPositionDraft>) =>
-    setRows((prev) => {
-      const next = prev.map((r, j) => (j === i ? { ...r, ...patch } : r));
-      if (i === next.length - 1 && next[i].position.trim()) {
-        next.push({ position: "", openings: "1", priority: "normal" });
-      }
-      return next;
-    });
-
-  const valid = rows.filter((r) => r.position.trim());
-  const headcount = valid.reduce((n, r) => n + Math.max(1, Number(r.openings) || 1), 0);
-
-  const submit = async () => {
-    setError("");
-    const err = await onSave({
-      name,
-      branch,
-      opening_date: openingDate,
-      positions: valid.map((r) => ({
-        position: r.position.trim(),
-        openings: Math.max(1, Number(r.openings) || 1),
-        priority: r.priority,
-      })),
-    });
-    if (err) setError(err);
-    else onClose();
-  };
-
-  return (
-    <ModalScrim className="bg-black/60">
-      <div className={`${GLASS_CARD} w-full max-w-2xl mx-auto my-4 p-6 space-y-4`}>
-        <div className="flex items-center justify-between">
-          <p className={T_SECTION}>New Hiring Plan</p>
-          <button
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white transition-colors"
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <p className={T_CAPTION}>
-          One store opening or expansion. Every role below becomes its own
-          requisition, so you raise them once instead of one at a time.
-        </p>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="col-span-2">
-            <label className={T_LABEL}>Plan name *</label>
-            <input
-              type="text"
-              className={`${INPUT_CLASS} mt-1`}
-              placeholder="e.g. Cubao (QC) opening"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>Branch</label>
-            <input
-              type="text"
-              className={`${INPUT_CLASS} mt-1`}
-              placeholder="e.g. Cubao"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>Opening date</label>
-            <input
-              type="date"
-              className={`${INPUT_CLASS} mt-1`}
-              value={openingDate}
-              onChange={(e) => setOpeningDate(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className={T_LABEL}>Roles and how many of each</label>
-          <div className="mt-1 space-y-1.5">
-            {rows.map((r, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  className={INPUT_CLASS}
-                  placeholder={i === 0 ? "e.g. Store Manager" : ""}
-                  value={r.position}
-                  onChange={(e) => setRow(i, { position: e.target.value })}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  className={`${INPUT_CLASS} w-20 shrink-0`}
-                  value={r.openings}
-                  onChange={(e) => setRow(i, { openings: e.target.value })}
-                />
-                <div className="w-32 shrink-0">
-                  <SelectDark
-                    value={r.priority}
-                    onChange={(v) => setRow(i, { priority: v })}
-                    options={[
-                      { value: "normal", label: "Normal" },
-                      { value: "urgent", label: "Urgent" },
-                    ]}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className={`${T_CAPTION} mt-2`}>
-            {valid.length} role{valid.length === 1 ? "" : "s"} · {headcount} people
-          </p>
-        </div>
-
-        {error && (
-          <p className="rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-400">
-            {error}
-          </p>
-        )}
-
-        <div className="flex gap-2 pt-1">
-          <button
-            className={PRIMARY_BUTTON}
-            disabled={saving || !name.trim() || valid.length === 0}
-            onClick={submit}
-          >
-            {saving ? "Saving…" : `Create ${valid.length} requisition${valid.length === 1 ? "" : "s"}`}
-          </button>
-          <button className={SECONDARY_BUTTON} onClick={onClose}>Cancel</button>
-        </div>
-      </div>
-    </ModalScrim>
   );
 }
 
@@ -3794,7 +3636,7 @@ function PositionPicker({
       {isOther && (
         <p className={T_CAPTION}>
           Not linked to any requisition — this candidate will not appear against an
-          opening. Raise a requisition if this role is really being hired for.
+          opening. If this role is really being hired for, ask HQ or Manila Management to raise a request on the Requests tab.
         </p>
       )}
     </div>
@@ -4020,20 +3862,6 @@ function AddApplicantModal({
     </ModalScrim>
   );
 }
-
-// ─── Add Requisition Modal ────────────────────────────────────────────────────
-
-type AddRequisitionForm = {
-  branch: string;
-  position: string;
-  reason: string;
-  resigned_staff_name: string;
-  target_start_date: string;
-  priority: string;
-  requested_by: string;
-  notes: string;
-  openings: string;
-};
 
 // ─── Add Several Modal ────────────────────────────────────────────────────────
 
@@ -4263,169 +4091,6 @@ function BulkAddModal({
               : `Add ${filled.length} candidate${filled.length === 1 ? "" : "s"}`}
           </button>
           <button className={SECONDARY_BUTTON} onClick={onClose}>Cancel</button>
-        </div>
-      </div>
-    </ModalScrim>
-  );
-}
-
-function AddRequisitionModal({
-  onSave,
-  onClose,
-  saving,
-}: {
-  onSave: (data: AddRequisitionForm) => Promise<string | null>;
-  onClose: () => void;
-  saving: boolean;
-}) {
-  const [form, setForm] = useState<AddRequisitionForm>({
-    branch: "",
-    position: "",
-    reason: "replacement",
-    resigned_staff_name: "",
-    target_start_date: "",
-    priority: "normal",
-    requested_by: "",
-    notes: "",
-    openings: "1",
-  });
-  const [submitError, setSubmitError] = useState("");
-  const set = (k: keyof AddRequisitionForm, v: string) =>
-    setForm((p) => ({ ...p, [k]: v }));
-  const handleSubmit = async () => {
-    setSubmitError("");
-    const err = await onSave(form);
-    if (err) setSubmitError(err);
-  };
-
-  return (
-    <ModalScrim className="bg-black/60">
-      <div
-        className={`${GLASS_CARD} w-full max-w-lg mx-auto my-4 p-6 space-y-4`}
-      >
-        <div className="flex items-center justify-between">
-          <p className={T_SECTION}>Add Requisition</p>
-          <button
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white transition-colors"
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className={T_LABEL}>Branch *</label>
-            <input
-              type="text"
-              className={`${INPUT_CLASS} mt-1`}
-              value={form.branch}
-              onChange={(e) => set("branch", e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>Position *</label>
-            <input
-              type="text"
-              className={`${INPUT_CLASS} mt-1`}
-              value={form.position}
-              onChange={(e) => set("position", e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>Reason</label>
-            <SelectDark
-              className={`${SELECT_CLASS} mt-1`}
-              value={form.reason}
-              onChange={v => set("reason", v)}
-              options={[
-                { value: "replacement", label: "Replacement" },
-                { value: "new_hire", label: "New Hire" },
-                { value: "expansion", label: "Expansion" },
-                { value: "buffer", label: "Buffer" },
-              ]}
-            />
-          </div>
-          {form.reason === "replacement" && (
-            <div>
-              <label className={T_LABEL}>Resigned Staff Name</label>
-              <input
-                type="text"
-                className={`${INPUT_CLASS} mt-1`}
-                value={form.resigned_staff_name}
-                onChange={(e) => set("resigned_staff_name", e.target.value)}
-              />
-            </div>
-          )}
-          <div>
-            <label className={T_LABEL}>Target Start Date</label>
-            <input
-              type="date"
-              className={`${INPUT_CLASS} mt-1`}
-              value={form.target_start_date}
-              onChange={(e) => set("target_start_date", e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>How many people</label>
-            <input
-              type="number"
-              min={1}
-              className={`${INPUT_CLASS} mt-1`}
-              value={form.openings}
-              onChange={(e) => set("openings", e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={T_LABEL}>Priority</label>
-            <SelectDark
-              className={`${SELECT_CLASS} mt-1`}
-              value={form.priority}
-              onChange={v => set("priority", v)}
-              options={[
-                { value: "urgent", label: "Urgent" },
-                { value: "normal", label: "Normal" },
-                { value: "low", label: "Low" },
-              ]}
-            />
-          </div>
-          <div className="col-span-2">
-            <label className={T_LABEL}>Requested By</label>
-            <input
-              type="text"
-              className={`${INPUT_CLASS} mt-1`}
-              value={form.requested_by}
-              onChange={(e) => set("requested_by", e.target.value)}
-            />
-          </div>
-          <div className="col-span-2">
-            <label className={T_LABEL}>Notes</label>
-            <textarea
-              className={`${TEXTAREA_CLASS} mt-1`}
-              rows={2}
-              value={form.notes}
-              onChange={(e) => set("notes", e.target.value)}
-            />
-          </div>
-        </div>
-
-        {submitError && (
-          <p className="rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-400">
-            {submitError}
-          </p>
-        )}
-
-        <div className="flex gap-2 pt-1">
-          <button
-            className={PRIMARY_BUTTON}
-            disabled={saving || !form.branch.trim() || !form.position.trim()}
-            onClick={handleSubmit}
-          >
-            {saving ? "Saving..." : "Add Requisition"}
-          </button>
-          <button className={SECONDARY_BUTTON} onClick={onClose}>
-            Cancel
-          </button>
         </div>
       </div>
     </ModalScrim>
@@ -4812,12 +4477,7 @@ export default function HRRecruitmentPage() {
   const [interviewsToDo, setInterviewsToDo] = useState<{ today: number; week: number } | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
-  const [showNewPlan, setShowNewPlan] = useState(false);
-  const [savingPlan, setSavingPlan] = useState(false);
-  const [showAddRequisition, setShowAddRequisition] = useState(false);
-  const [showRequisitionsList, setShowRequisitionsList] = useState(false);
   const [savingApplicant, setSavingApplicant] = useState(false);
-  const [savingRequisition, setSavingRequisition] = useState(false);
 
   const authRef = useRef(getAuth());
   /** Read inside a callback without putting the whole list in its deps -- the
@@ -5065,34 +4725,6 @@ export default function HRRecruitmentPage() {
     }
   };
 
-  const handleCreatePlan = async (data: {
-    name: string; branch: string; opening_date: string;
-    positions: { position: string; openings: number; priority: string }[];
-  }): Promise<string | null> => {
-    const auth = authRef.current;
-    if (!auth) return "Not signed in.";
-    setSavingPlan(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/admin/hr/hiring-plans`, {
-        method: "POST",
-        headers: getAuthHeaders(auth),
-        body: JSON.stringify({ city: "manila", ...data }),
-      });
-      if (res.status === 401) {
-        redirectToLogin();
-        return "Your session has expired. Redirecting to login\u2026";
-      }
-      if (!res.ok) return await errorDetail(res);
-      void loadOverview();
-      void loadData();
-      return null;
-    } catch (e: unknown) {
-      return e instanceof Error ? e.message : String(e);
-    } finally {
-      setSavingPlan(false);
-    }
-  };
-
   const handleRecordOutcome = async (
     data: { outcome: string; reason: string; notes: string }
   ): Promise<string | null> => {
@@ -5262,37 +4894,6 @@ export default function HRRecruitmentPage() {
       return { error: e instanceof Error ? e.message : String(e), result: null };
     } finally {
       setSavingBulk(false);
-    }
-  };
-
-  const handleAddRequisition = async (
-    form: AddRequisitionForm
-  ): Promise<string | null> => {
-    const auth = authRef.current;
-    if (!auth) return "Not signed in.";
-    setSavingRequisition(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/admin/hr/requisitions`, {
-        method: "POST",
-        headers: getAuthHeaders(auth),
-        body: JSON.stringify({
-          city: "manila",
-          ...form,
-          openings: Math.max(1, Number(form.openings) || 1),
-        }),
-      });
-      if (res.status === 401) {
-        redirectToLogin();
-        return "Your session has expired. Redirecting to login…";
-      }
-      if (!res.ok) return `Failed to save requisition: ${await errorDetail(res)}`;
-      setShowAddRequisition(false);
-      void loadData();
-      return null;
-    } catch (e: unknown) {
-      return e instanceof Error ? e.message : String(e);
-    } finally {
-      setSavingRequisition(false);
     }
   };
 
@@ -5498,7 +5099,7 @@ export default function HRRecruitmentPage() {
               店長適性検査（日本人）
             </a>
             <div className={TAB_CONTAINER}>
-              {([["requests", "Requests"], ["pipeline", "Pipeline"], ["plans", "Plans"], ["interviews", "Interviews"], ["calendar", "Calendar"]] as const).map(([k, label]) => (
+              {([["requests", "Requests"], ["pipeline", "Pipeline"], ["plans", "Overview"], ["interviews", "Interviews"], ["calendar", "Calendar"]] as const).map(([k, label]) => (
                 <button
                   key={k}
                   className={view === k ? TAB_ACTIVE : TAB_INACTIVE}
@@ -5537,13 +5138,6 @@ export default function HRRecruitmentPage() {
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               Refresh
-            </button>
-            <button
-              className={`${SECONDARY_BUTTON} flex items-center gap-1.5`}
-              onClick={() => setShowAddRequisition(true)}
-            >
-              <ClipboardList className="h-4 w-4" />
-              + Requisition
             </button>
             <button
               className={`${SECONDARY_BUTTON} flex items-center gap-1.5`}
@@ -5610,54 +5204,17 @@ export default function HRRecruitmentPage() {
               </span>
             );
           })()}
+          {/* One place to ask for a hire and to follow it (owner, 2026-12-11):
+              the open list that sat here is the Requests tab's "HR is recruiting". */}
           <button
-            onClick={() => setShowRequisitionsList((v) => !v)}
-            className={`ml-auto flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
-              showRequisitionsList
-                ? "border-violet-500/40 bg-violet-500/15 text-violet-300"
-                : "border-white/10 bg-white/5 text-zinc-400 hover:text-white"
-            }`}
+            type="button"
+            onClick={() => setView("requests")}
+            className="ml-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-400 transition-all hover:text-white"
           >
             <ClipboardList className="h-3 w-3" />
-            Open Requisitions ({requisitions.length})
-            <span className="ml-0.5">{showRequisitionsList ? "▲" : "▼"}</span>
+            Open requests ({requisitions.length}) →
           </button>
         </div>
-
-        {/* Requisitions list panel */}
-        {showRequisitionsList && (
-          <div className="mt-3 border-t border-white/10 pt-3">
-            {requisitions.length === 0 ? (
-              <p className="text-xs text-zinc-500">No open requisitions.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {requisitions.map((r) => (
-                  <div key={r.id} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs min-w-[160px]">
-                    <p className="font-semibold text-white">{r.branch} — {r.position}</p>
-                    <p className="text-zinc-400 capitalize">{r.reason?.replace("_", " ")} · {r.priority}</p>
-                    <p className="mt-1 tabular-nums text-zinc-300">
-                      {r.filled_count ?? 0}/{r.openings ?? 1} filled
-                      {(r.candidate_count ?? 0) > 0 && (
-                        <span className="text-zinc-500"> · {r.candidate_count} candidates</span>
-                      )}
-                    </p>
-                    {(r.candidate_count ?? 0) === 0 && (
-                      <p className="mt-0.5 text-amber-400">No candidates yet</p>
-                    )}
-                    <p className="text-zinc-500 mt-0.5">by {r.requested_by}</p>
-                    {r.target_start_date && (
-                      <p className={`mt-0.5 ${(r.days_to_target ?? 0) < 0 ? "text-red-400" : "text-zinc-600"}`}>
-                        Start: {r.target_start_date}
-                        {(r.days_to_target ?? 0) < 0 &&
-                          ` · ${Math.abs(r.days_to_target ?? 0)}d late`}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
 
         {error && (
           <p className="mt-2 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-400">
@@ -5705,7 +5262,7 @@ export default function HRRecruitmentPage() {
           data={overview}
           loading={loadingOverview}
           onReload={() => void loadOverview()}
-          onNewPlan={() => setShowNewPlan(true)}
+          onOpenRequests={() => setView("requests")}
           onClosePlan={handleClosePlan}
         />
       ) : (
@@ -5941,13 +5498,6 @@ export default function HRRecruitmentPage() {
           saving={savingApplicant}
         />
       )}
-      {showNewPlan && (
-        <NewPlanModal
-          onSave={handleCreatePlan}
-          onClose={() => setShowNewPlan(false)}
-          saving={savingPlan}
-        />
-      )}
       {cvFor && (
         <CvRequestModal
           applicant={cvFor}
@@ -6013,13 +5563,6 @@ export default function HRRecruitmentPage() {
           onSave={handleBulkAdd}
           onClose={() => { setShowBulkAdd(false); void loadData(); }}
           saving={savingBulk}
-        />
-      )}
-      {showAddRequisition && (
-        <AddRequisitionModal
-          onSave={handleAddRequisition}
-          onClose={() => setShowAddRequisition(false)}
-          saving={savingRequisition}
         />
       )}
     </div>
