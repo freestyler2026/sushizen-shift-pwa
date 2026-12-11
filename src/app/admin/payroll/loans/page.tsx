@@ -124,7 +124,7 @@ function CreateLoanModal({
         <div className="space-y-3">
           <div>
             <p className={`${T_LABEL} mb-1`}>Staff Name *</p>
-            <StaffNamePicker city={city} value={staffName} onChange={setStaffName} placeholder="Full name as registered"
+            <StaffNamePicker city={city} employeesOnly value={staffName} onChange={setStaffName} placeholder="Full name as registered"
             aria-label="Staff name" className={INPUT_CLASS} />
           </div>
           <div className="grid grid-cols-2 gap-3">

@@ -18,6 +18,13 @@ type Props = {
    * Without it those forms become a dead end for the only case they exist for.
    */
   includeSeparated?: boolean;
+  /**
+   * HQ is on both cities' lists (owner, 2026-12-11: they look after the stores
+   * in both, though they are registered in Dubai). Set this on forms about
+   * somebody's employment here -- payroll, a roster, a review, a loan -- where
+   * an HQ name would be the wrong person.
+   */
+  employeesOnly?: boolean;
   placeholder?: string;
   className?: string;
   variant?: "dark" | "light";
@@ -51,6 +58,7 @@ export default function StaffNamePicker({
   city,
   branch = "",
   includeSeparated = false,
+  employeesOnly = false,
   placeholder = "Select a name…",
   className = "",
   variant = "dark",
@@ -77,6 +85,7 @@ export default function StaffNamePicker({
     const path = includeSeparated ? "/api/admin/staff_master/names" : "/api/staff/names";
     if (includeSeparated) qs.set("status", "");
     if (branch) qs.set(includeSeparated ? "home_branch" : "branch", branch);
+    if (employeesOnly && !includeSeparated) qs.set("employees_only", "1");
     try {
       const res = await fetch(`${path}?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
@@ -89,7 +98,7 @@ export default function StaffNamePicker({
       setNames([]);
       setState("error");
     }
-  }, [city, branch, includeSeparated]);
+  }, [city, branch, includeSeparated, employeesOnly]);
 
   useEffect(() => { void load(); }, [load, attempt]);
 

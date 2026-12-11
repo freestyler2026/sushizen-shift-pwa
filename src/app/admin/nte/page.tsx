@@ -801,7 +801,8 @@ export default function AdminNtePage() {
         fetch("/api/admin/nte-v2/case?limit=200", { headers: h }),
         fetch("/api/admin/nte-v2/ir?limit=100", { headers: h }),
         fetch("/api/admin/nte-v2/catalog?market=PH", { headers: h }),
-        fetch("/api/staff/names?city=Manila&limit=5000", { headers: h }),
+        // The person an NTE is about works here: HQ is on both lists otherwise.
+        fetch("/api/staff/names?city=Manila&limit=5000&employees_only=1", { headers: h }),
       ]);
       if (caseRes.ok) {
         const d = await caseRes.json();

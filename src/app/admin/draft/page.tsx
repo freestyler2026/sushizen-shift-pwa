@@ -1241,6 +1241,7 @@ function ExclusionManagerPanel({
                     simply never fired — a misspelling kept drafting the person
                     it was written to stop, and said nothing. */}
                 <StaffNamePicker
+                  employeesOnly
                   city={city}
                   /* An exclusion is usually written about someone who has just
                      been let go, and letting them go takes them off the active

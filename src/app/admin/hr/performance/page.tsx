@@ -1144,6 +1144,7 @@ export default function HRPerformancePage() {
               <div className="space-y-1.5">
                 <label className={T_LABEL}>Staff Name *</label>
                 <StaffNamePicker
+                  employeesOnly
                   city="manila"
                   /* Two of the eleven reviews on record are of people who have
                      since left; a review can be written after the fact. */

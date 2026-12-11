@@ -168,7 +168,7 @@ function CreateModal({
           <div className="col-span-2">
             <p className={T_LABEL}>Staff Name *</p>
             <div className="flex gap-2 mt-1">
-              <StaffNamePicker city={city} className={`${INPUT_CLASS} flex-1`} value={staffName}
+              <StaffNamePicker city={city} employeesOnly className={`${INPUT_CLASS} flex-1`} value={staffName}
                 onChange={setStaffName}
                 placeholder="Staff name" aria-label="Staff name" />
               <button onClick={fetchRate} disabled={fetchingRate}

@@ -72,6 +72,21 @@ describe("StaffNamePicker", () => {
     expect(lastUrl).toContain("city=dubai");
   });
 
+  // HQ is on both cities' lists (owner, 2026-12-11); a form about somebody's
+  // employment here asks for the city's own employees only.
+  it("employeesOnly asks for the city's employees without HQ", async () => {
+    render(<StaffNamePicker city="manila" value="" onChange={() => {}} employeesOnly aria-label="Staff" />);
+    await ready();
+    expect(lastUrl).toContain("/api/staff/names");
+    expect(lastUrl).toContain("employees_only=1");
+  });
+
+  it("leaves HQ on the list by default", async () => {
+    render(<StaffNamePicker city="manila" value="" onChange={() => {}} aria-label="Staff" />);
+    await ready();
+    expect(lastUrl).not.toContain("employees_only");
+  });
+
   it("includeSeparated asks the roster route with the status filter dropped", async () => {
     render(<StaffNamePicker city="manila" value="" onChange={() => {}} includeSeparated aria-label="Staff" />);
     await ready();

@@ -383,6 +383,7 @@ function ProfileModal({
               ) : (
                 <>
                   <StaffNamePicker
+                    employeesOnly
                     city="manila"
                     className={I}
                     value={form.staff_name}
