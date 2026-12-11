@@ -26,6 +26,7 @@ import {
 import { getAuthHeaders, getUploadHeaders, getAuth } from "@/lib/auth";
 import { prepareUpload, readError } from "@/lib/image-compress";
 import InvoiceFix, { type InvoiceChange } from "@/components/store-supplier/InvoiceFix";
+import ReceivedFix from "@/components/store-supplier/ReceivedFix";
 
 const STORES = ["PAR", "CUB", "TAFT"] as const;
 type Store = (typeof STORES)[number];
@@ -91,6 +92,7 @@ interface ItemEdit {
   qty_suggested: number | null;
   changed_by: string | null;
   changed_at: string;
+  reason?: string | null;
 }
 
 interface OrderDetail extends OrderListItem {
@@ -1579,6 +1581,7 @@ export default function StoreSupplierOrdersPage() {
                                           {" — "}
                                           <span className="text-zinc-200">{e.item_name ?? e.item_code}</span>
                                           {" "}
+                                          {e.action === "receive_fix" && <span className="text-violet-300">received corrected: </span>}
                                           {e.action === "add"
                                             ? <>added as <span className="text-amber-300">{Number(e.qty_after)}</span></>
                                             : e.action === "delete"
@@ -1592,6 +1595,7 @@ export default function StoreSupplierOrdersPage() {
                                             <span className="text-zinc-500"> · system {Number(e.qty_suggested)}</span>
                                           )}
                                           {e.changed_by && <span className="text-zinc-500"> · by {e.changed_by}</span>}
+                                          {e.reason && <span className="text-zinc-400"> · {e.reason}</span>}
                                         </li>
                                       ))}
                                     </ul>
@@ -1864,6 +1868,13 @@ export default function StoreSupplierOrdersPage() {
                                   changes={detail.invoice_changes ?? []}
                                   onChanged={async (o) => { if (o) setDetail(o as OrderDetail); await loadAlerts(); }}
                                 />
+                                {isManager && (
+                                  <ReceivedFix
+                                    orderId={detail.id}
+                                    items={detail.items.map((i) => ({ id: i.id, item_name: i.item_name, unit: i.unit, qty_received: i.qty_received }))}
+                                    onChanged={async (o) => { if (o) setDetail(o as OrderDetail); await loadOrders(); }}
+                                  />
+                                )}
 
                                 {/* Actual price entry table (managers only, until invoice checked) */}
                                 {isManager && (
