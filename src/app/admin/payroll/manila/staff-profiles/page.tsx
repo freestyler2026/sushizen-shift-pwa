@@ -69,6 +69,14 @@ type StaffProfile = {
    *  PhilHealth employee share, and the Solo Parent ID's expiry. */
   solo_parent_from?: string | null;
   solo_parent_until?: string | null;
+  /** Not a Pag-IBIG member (a foreign national the fund does not cover). */
+  pagibig_exempt?: boolean;
+  /** First cut-off this payroll pays them; earlier pay was settled outside. */
+  os_pay_from?: string | null;
+  /** Pay masked from everyone but HQ (computed in payroll as usual). */
+  pay_hq_only?: boolean;
+  /** Paid an agreed net: the year-end settlement leaves the cut-off's net as usual. */
+  net_pay_agreed?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -113,6 +121,10 @@ type FormState = {
   pagibig_voluntary: string;
   solo_parent_from: string;   // YYYY-MM
   solo_parent_until: string;  // YYYY-MM-DD
+  pagibig_exempt: boolean;
+  os_pay_from: string;        // YYYY-MM-DD, the 11th or the 26th
+  pay_hq_only: boolean;
+  net_pay_agreed: boolean;
 };
 
 function emptyForm(): FormState {
@@ -132,6 +144,7 @@ function emptyForm(): FormState {
     rice_allowance: "", clothing_allowance: "", laundry_allowance: "", medical_allowance: "",
     pagibig_voluntary: "",
     solo_parent_from: "", solo_parent_until: "",
+    pagibig_exempt: false, os_pay_from: "", pay_hq_only: false, net_pay_agreed: false,
   };
 }
 
@@ -172,6 +185,10 @@ function profileToForm(p: StaffProfile): FormState {
     pagibig_voluntary:  p.pagibig_voluntary ?? "",
     solo_parent_from:   (p.solo_parent_from ?? "").slice(0, 7),
     solo_parent_until:  (p.solo_parent_until ?? "").slice(0, 10),
+    pagibig_exempt: p.pagibig_exempt ?? false,
+    os_pay_from: (p.os_pay_from ?? "").slice(0, 10),
+    pay_hq_only: p.pay_hq_only ?? false,
+    net_pay_agreed: p.net_pay_agreed ?? false,
   };
 }
 
@@ -243,6 +260,11 @@ function ProfileModal({
         pagibig_voluntary:  form.pagibig_voluntary  ? parseFloat(form.pagibig_voluntary)  : 0,
         solo_parent_from:   form.solo_parent_from ? `${form.solo_parent_from}-01` : null,
         solo_parent_until:  form.solo_parent_from ? (form.solo_parent_until || null) : null,
+        pagibig_exempt: form.pagibig_exempt,
+        net_pay_agreed: form.net_pay_agreed,
+        os_pay_from: form.os_pay_from || null,
+        // The server takes this from HQ only; anyone else's save leaves it as it is.
+        pay_hq_only: form.pay_hq_only,
       };
       if (form.solo_parent_from && !form.solo_parent_until) {
         setErr("Solo parent: enter the Solo Parent ID's expiry date. It is renewed every year; when it passes, the PhilHealth share is deducted again.");
@@ -481,6 +503,41 @@ function ProfileModal({
                 placeholder={canSeeSalary ? "0.00" : SALARY_HIDDEN} />
               <p className="mt-1 text-xs text-slate-500">Extra HDMF contribution above mandatory ₱200 — ER does not match; not deducted from BIR WHT base</p>
             </div>
+            <div className="col-span-2 flex items-start gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-3">
+              <input id="pagibig-exempt" type="checkbox" className="mt-1 h-4 w-4 accent-violet-500"
+                checked={form.pagibig_exempt} disabled={!canEditSalary}
+                onChange={e => set("pagibig_exempt", e.target.checked)} />
+              <label htmlFor="pagibig-exempt">
+                <span className="text-sm text-slate-200">Not a Pag-IBIG member</span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  For a foreign national the fund does not cover. Neither the employee nor the employer share is
+                  deducted or remitted; SSS, PhilHealth and withholding tax stay as usual.
+                </span>
+              </label>
+            </div>
+            <div className="col-span-2 flex items-start gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-3">
+              <input id="net-pay-agreed" type="checkbox" className="mt-1 h-4 w-4 accent-violet-500"
+                checked={form.net_pay_agreed} disabled={!canEditSalary}
+                onChange={e => set("net_pay_agreed", e.target.checked)} />
+              <label htmlFor="net-pay-agreed">
+                <span className="text-sm text-slate-200">Net pay agreed (tax borne by the company)</span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  The monthly rate is the gross that nets the agreed amount. In the year-end cut-off (and a final
+                  cut-off) the tax is settled with BIR as usual, but the payslip nets the same as any other cut-off:
+                  a refund stays with the company, a shortfall is paid by it.
+                </span>
+              </label>
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label className={L}>Paid by the OS from</label>
+              <input className={I} type="date" aria-label="Paid by the OS from"
+                value={form.os_pay_from} disabled={!canEditSalary}
+                onChange={e => set("os_pay_from", e.target.value)} />
+              <p className="mt-1 text-xs text-slate-500">
+                The first cut-off this payroll pays (the 11th or the 26th). Earlier cut-offs are left out even when
+                recomputed — use it when pay up to then was settled outside the OS. Blank = from the hire date.
+              </p>
+            </div>
 
             {/* Solo parent — PhilHealth employee share paid by the government */}
             <div className="col-span-2 rounded-lg border border-white/10 bg-white/[0.02] p-3">
@@ -713,6 +770,26 @@ function ProfileModal({
                 <p className="text-xs text-slate-500 mt-0.5">Salary hidden from non-HQ users. Not included in payroll runs — counts in P&amp;L only.</p>
               </div>
             </div>
+
+            {/* Pay visible to HQ only. Not the same as Confidential above: this
+                person IS paid by this payroll; only HQ can read the figures. */}
+            {getAuth()?.role === "HQ" && (
+              <div className="flex items-center gap-3 pt-2">
+                <label className="relative inline-flex cursor-pointer items-center">
+                  <input type="checkbox" className="peer sr-only" aria-label="Pay visible to HQ only"
+                    checked={form.pay_hq_only}
+                    onChange={e => set("pay_hq_only", e.target.checked)} />
+                  <div className="h-6 w-11 rounded-full bg-slate-700 peer-checked:bg-amber-600 transition-colors after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-full" />
+                </label>
+                <div>
+                  <span className="text-sm text-slate-300">Pay visible to HQ only</span>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Paid through payroll as usual, but every amount — rate, payslip, runs, 13th month, clearance — is
+                    masked for anyone who is not HQ, including people allowed to view salaries. They still see their own payslip.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Employer. Separate from Confidential on purpose: that one keeps
                 the salary in Manila's P&L, this one says the cost is not ours. */}
@@ -1057,6 +1134,12 @@ export default function StaffProfilesPage() {
                             <p className="font-semibold text-white">{p.staff_name}</p>
                             {p.is_confidential && (
                               <span className="rounded-full border border-rose-500/30 bg-rose-900/20 px-1.5 py-0.5 text-[10px] text-rose-400">Confidential</span>
+                            )}
+                            {p.pay_hq_only && (
+                              <span className="rounded-full border border-amber-500/30 bg-amber-900/20 px-1.5 py-0.5 text-[10px] text-amber-300">HQ-only pay</span>
+                            )}
+                            {p.pagibig_exempt && (
+                              <span className="rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">No Pag-IBIG</span>
                             )}
                             {p.payroll_entity && p.payroll_entity !== "SUSHIZEN" && (
                               <span className="rounded-full border border-sky-500/30 bg-sky-900/20 px-1.5 py-0.5 text-[10px] text-sky-300">
