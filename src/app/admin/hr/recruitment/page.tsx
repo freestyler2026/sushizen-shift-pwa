@@ -10,6 +10,7 @@ import { X, Plus, ChevronRight, ChevronLeft, RefreshCw, Star, Calendar, Clipboar
 import ModalScrim from "@/components/ModalScrim";
 import { getAuth, refreshAuthFromApi, getAuthHeaders, getUploadHeaders, clearAuth, hasRouteAccess } from "@/lib/auth";
 import FormFunnel from "@/components/hr/FormFunnel";
+import HiringRequests from "@/components/hr/HiringRequests";
 import { prepareIfImage } from "@/lib/image-compress";
 import { API_BASE } from "@/lib/api";
 import {
@@ -4781,7 +4782,9 @@ export default function HRRecruitmentPage() {
   const [canSetOfferSalary, setCanSetOfferSalary] = useState(true);
   const [savingOutcome, setSavingOutcome] = useState(false);
   const [outcomeReasons, setOutcomeReasons] = useState<OutcomeReason[]>([]);
-  const [view, setView] = useState<"pipeline" | "plans" | "interviews" | "calendar">("pipeline");
+  const [view, setView] = useState<"requests" | "pipeline" | "plans" | "interviews" | "calendar">("pipeline");
+  /** Hiring requests waiting on HQ, for the tab's count (owner, 2026-12-11). */
+  const [pendingRequests, setPendingRequests] = useState(0);
   // カレンダーから「この面接を動かす」で飛んできたときの行き先。
   const [focusInterview, setFocusInterview] = useState("");
   // カレンダーの「N answers →」で録音を見に行くときの行き先。
@@ -4836,6 +4839,9 @@ export default function HRRecruitmentPage() {
         return;
       }
       authRef.current = auth;
+      // HQ and Manila Management come here to ask for a hire and to see how it
+      // is going; HR comes to work the board. Each opens on their own tab.
+      if (["HQ", "MANILA_MANAGEMENT"].includes(role)) setView("requests");
       {
         const role = String(auth?.role || "").toUpperCase();
         const held = (auth as { permissions?: string[] } | null)?.permissions || [];
@@ -5492,13 +5498,19 @@ export default function HRRecruitmentPage() {
               店長適性検査（日本人）
             </a>
             <div className={TAB_CONTAINER}>
-              {([["pipeline", "Pipeline"], ["plans", "Plans"], ["interviews", "Interviews"], ["calendar", "Calendar"]] as const).map(([k, label]) => (
+              {([["requests", "Requests"], ["pipeline", "Pipeline"], ["plans", "Plans"], ["interviews", "Interviews"], ["calendar", "Calendar"]] as const).map(([k, label]) => (
                 <button
                   key={k}
                   className={view === k ? TAB_ACTIVE : TAB_INACTIVE}
                   onClick={() => setView(k)}
                 >
                   {label}
+                  {k === "requests" && pendingRequests > 0 ? (
+                    <span className="ml-1.5 rounded-full bg-amber-500/25 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200"
+                      title={`${pendingRequests} waiting for HQ approval`}>
+                      {pendingRequests}
+                    </span>
+                  ) : null}
                   {k === "interviews" && interviewsToDo && interviewsToDo.week > 0 ? (
                     <span
                       className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
@@ -5654,7 +5666,9 @@ export default function HRRecruitmentPage() {
         )}
       </div>
 
-      {view === "calendar" ? (
+      {view === "requests" ? (
+        <HiringRequests onPending={setPendingRequests} />
+      ) : view === "calendar" ? (
         /* Its own tab. Sitting above the Interviews list, it was something you
            found by scrolling on a tab named after something else -- "where is
            the calendar" is not a question a calendar should provoke. */
