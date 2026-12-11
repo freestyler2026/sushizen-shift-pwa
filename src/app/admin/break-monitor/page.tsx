@@ -318,7 +318,7 @@ function EventList({ rows }: { rows: EventRow[] }) {
 interface DayBreak {
   break_id: string; staff_name: string; branch_code: string;
   break_in_at: string; break_out_at: string | null; on_break: boolean;
-  minutes: number; allowance_min: number; over_min: number; over: boolean;
+  minutes: number; allowance_min: number; over_min: number; over: boolean; ended_at_clock_out?: boolean;
   start_qr: boolean; start_confirmed_by: string | null; start_earlier_min: number | null; start_no_location: boolean;
   approved_by: string | null; end_basis: string | null; approve_no_location: boolean;
   out_outside: boolean | null; out_dist_m: number | null;
@@ -400,6 +400,7 @@ function DayList({ city }: { city: string }) {
                         </span>
                       ) : b.end_basis ? (BASIS_LABEL[b.end_basis] ?? b.end_basis) : "—"}
                       {b.out_outside && <span className="ml-1 text-amber-300">· pressed {b.out_dist_m} m away</span>}
+                      {b.ended_at_clock_out && <span className="ml-1 text-amber-300">· ended at clock-out (Break Out not pressed)</span>}
                     </td>
                   </tr>
                 ))}
