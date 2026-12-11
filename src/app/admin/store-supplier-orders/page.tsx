@@ -25,6 +25,7 @@ import {
 } from "@/lib/ui-tokens";
 import { getAuthHeaders, getUploadHeaders, getAuth } from "@/lib/auth";
 import { prepareUpload, readError } from "@/lib/image-compress";
+import InvoiceFix, { type InvoiceChange } from "@/components/store-supplier/InvoiceFix";
 
 const STORES = ["PAR", "CUB", "TAFT"] as const;
 type Store = (typeof STORES)[number];
@@ -110,6 +111,7 @@ interface OrderDetail extends OrderListItem {
   ck_decision_by: string | null;
   ck_decision_at: string | null;
   invoice_photo_url: string | null;
+  invoice_changes?: InvoiceChange[];
   items: OrderItem[];
 }
 
@@ -1849,7 +1851,19 @@ export default function StoreSupplierOrdersPage() {
                                       Invoice not yet verified by back office
                                     </span>
                                   )}
+                                  {!detail.invoice_photo_url && !detail.invoice_number && (
+                                    <span className="text-red-300">No invoice attached</span>
+                                  )}
                                 </div>
+                                <InvoiceFix
+                                  orderId={detail.id}
+                                  store={detail.store}
+                                  orderDate={String(detail.order_date ?? "")}
+                                  hasInvoice={!!(detail.invoice_photo_url || detail.invoice_number)}
+                                  canFix={isManager}
+                                  changes={detail.invoice_changes ?? []}
+                                  onChanged={async (o) => { if (o) setDetail(o as OrderDetail); await loadAlerts(); }}
+                                />
 
                                 {/* Actual price entry table (managers only, until invoice checked) */}
                                 {isManager && (
