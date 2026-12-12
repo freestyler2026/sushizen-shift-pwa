@@ -20,6 +20,7 @@ import { countsInWholeThings } from "@/lib/order-step";
 import { RefreshCw, AlertCircle, CheckCircle, Search, Zap, Package, Plus, Trash2, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import SelectDark from "@/components/SelectDark";
+import { CK_SUPPLIER, isCkType, supplierForOrderType } from "@/lib/catalog-ck-supplier";
 
 type CatalogRow = {
   id: string;
@@ -423,7 +424,12 @@ export default function ProcurementCatalogPage() {
           body: JSON.stringify({
             approver_name: requestedBy,
             pin,
-            rows: [{ ...editForm, city }],
+            rows: [{
+              ...editForm,
+              supplier_name: isCkType(editForm.order_type) && !(editForm.supplier_name ?? "").trim()
+                ? CK_SUPPLIER : editForm.supplier_name,
+              city,
+            }],
           }),
         },
         requestedBy,
@@ -1018,7 +1024,14 @@ export default function ProcurementCatalogPage() {
               </div>
               <div>
                 <label className={`${T_LABEL} mb-1 block`}>Supplier</label>
-                {vendorList.length > 0 ? (
+                {isCkType(editForm.order_type) ? (
+                  <div>
+                    <div className={`${INPUT_CLASS} flex items-center text-zinc-300`} aria-label="Supplier" role="textbox" aria-readonly="true">
+                      {(editForm.supplier_name ?? "").trim() || CK_SUPPLIER}
+                    </div>
+                    <p className="mt-1 text-[11px] text-zinc-500">Store → CK: the store buys from the Central Kitchen. Set for you.</p>
+                  </div>
+                ) : vendorList.length > 0 ? (
                   <SelectDark
                     className={SELECT_CLASS}
                     value={editForm.supplier_name ?? ""}
@@ -1072,7 +1085,7 @@ export default function ProcurementCatalogPage() {
                 <SelectDark
                   className={SELECT_CLASS}
                   value={editForm.order_type ?? ""}
-                  onChange={(v) => setEditForm((f) => ({ ...f, order_type: v }))}
+                  onChange={(v) => setEditForm((f) => ({ ...f, order_type: v, supplier_name: supplierForOrderType(f.supplier_name, v) }))}
                   options={[
                     { value: "CK", label: "Store → CK" },
                     { value: "WH", label: "Store → WH" },
