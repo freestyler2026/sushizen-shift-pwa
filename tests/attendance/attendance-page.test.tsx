@@ -497,3 +497,50 @@ describe("AttendancePage — GPS acquisition success", () => {
     expect((clockInBtn as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+// Yuejim, 2026-12-12: the status card shows each Break In / Break Out time, and
+// while on break how many minutes have passed.
+describe("AttendancePage — break times on the status card", () => {
+  beforeEach(() => {
+    setAdminAuth("manila");
+    setWebAuthnSupported(true);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const DONE = {
+    id: "brk-1", session_id: "uuid-1", break_in_at: "2026-05-10T04:00:00.000Z",
+    break_out_at: "2026-05-10T04:45:00.000Z", duration_min: 45, reminder_sent: false,
+  };
+
+  it("lists a finished break with its Break In, Break Out and minutes", async () => {
+    vi.stubGlobal("fetch", buildAttendanceFetch({ ...TODAY_CHECKED_IN, breaks: [DONE] }));
+    const Page = await importPage();
+    render(<Page />);
+    const box = await screen.findByTestId("break-times");
+    // 04:00 UTC = 12:00 PM Manila, 04:45 UTC = 12:45 PM
+    expect(box.textContent).toMatch(/Break In.*Break Out.*Minutes/);
+    expect(box.textContent).toMatch(/12:00 PM.*12:45 PM.*45m/);
+    expect(screen.getByText(/on shift/i)).toBeTruthy();
+  });
+
+  it("while on break: 'On break', the minutes so far, and an On Break badge", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-05-10T06:23:15.000Z"));
+    const open = { ...DONE, id: "brk-2", break_in_at: "2026-05-10T06:00:00.000Z", break_out_at: null, duration_min: null };
+    vi.stubGlobal("fetch", buildAttendanceFetch({ ...TODAY_CHECKED_IN, breaks: [DONE, open] }));
+    const Page = await importPage();
+    render(<Page />);
+    const box = await screen.findByTestId("break-times");
+    await waitFor(() => expect(box.textContent).toMatch(/02:00 PM\s*On break\s*23m 1\ds/));
+    expect(box.textContent).toMatch(/12:00 PM.*12:45 PM.*45m/);
+    expect(screen.queryByText(/on shift/i)).toBeNull();
+  });
+
+  it("no break yet: no break box", async () => {
+    vi.stubGlobal("fetch", buildAttendanceFetch({ ...TODAY_CHECKED_IN, breaks: [] }));
+    const Page = await importPage();
+    render(<Page />);
+    await screen.findByText(/on shift/i);
+    expect(screen.queryByTestId("break-times")).toBeNull();
+  });
+});

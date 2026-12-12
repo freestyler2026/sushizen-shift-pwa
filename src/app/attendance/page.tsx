@@ -20,6 +20,7 @@ import {
   Plus,
   Square,
   MessageSquare,
+  Coffee,
 } from "lucide-react";
 import { prepareDataUrl } from "@/lib/image-compress";
 import { getAuth, getAuthHeaders, canAccessAttendancePage } from "@/lib/auth";
@@ -1645,6 +1646,8 @@ export default function AttendancePage() {
             <span className="text-xs text-zinc-500 uppercase tracking-wide">Today&apos;s Status</span>
             {isCheckedOut ? (
               <span className="rounded-full bg-zinc-700/60 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">Clocked Out</span>
+            ) : isCheckedIn && isOnBreak ? (
+              <span className="rounded-full bg-amber-900/50 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">On Break</span>
             ) : isCheckedIn ? (
               <span className="rounded-full bg-emerald-900/50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">On Shift</span>
             ) : (
@@ -1665,6 +1668,41 @@ export default function AttendancePage() {
               {session?.check_out_at && <GpsIndicator ok={session.check_out_gps_ok} distM={session.check_out_distance_m} />}
             </div>
           </div>
+
+          {/* Breaks — the times of each Break In / Break Out today, and while
+              on break the minutes so far (Yuejim, 2026-12-12: staff could not
+              see when their break started without scrolling past the
+              location step). */}
+          {breaks.length > 0 && (
+            <div className="rounded-xl bg-zinc-900/50 p-3 space-y-1.5" data-testid="break-times">
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-x-3 text-[10px] text-zinc-500">
+                <span className="flex items-center gap-1.5"><Coffee size={10} /> Break In</span>
+                <span>Break Out</span>
+                <span className="text-right">Minutes</span>
+              </div>
+              {breaks.map((b) => {
+                const open = !b.break_out_at;
+                const doneMin = b.duration_min ?? (b.break_out_at ? minutesBetween(b.break_in_at, b.break_out_at) : 0);
+                return (
+                  <div key={b.id} className="grid grid-cols-[1fr_1fr_auto] items-baseline gap-x-3 tabular-nums">
+                    <span className="text-sm font-semibold text-white">{fmtTime(b.break_in_at, tz)}</span>
+                    {open ? (
+                      <span className="text-sm font-semibold text-amber-300">On break</span>
+                    ) : (
+                      <span className="text-sm font-semibold text-white">{fmtTime(b.break_out_at, tz)}</span>
+                    )}
+                    {open ? (
+                      <span className="text-right text-sm font-bold text-amber-300">
+                        {Math.floor(breakElapsedSec / 60)}m {String(breakElapsedSec % 60).padStart(2, "0")}s
+                      </span>
+                    ) : (
+                      <span className="text-right text-sm text-zinc-300">{doneMin}m</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Duration */}
           {isCheckedIn && (
