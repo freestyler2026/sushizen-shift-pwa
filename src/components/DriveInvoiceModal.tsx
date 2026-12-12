@@ -5,6 +5,7 @@ import type { DriveInvoice, LineItem, ReviewField } from "./DriveInvoiceInbox";
 import { HELD_LABEL } from "@/lib/invoice-held";
 import PhotoLoupe from "./PhotoLoupe";
 import { money } from "@/lib/currency";
+import InvoicePages, { attachAsPage } from "./InvoicePages";
 
 interface Props {
   invoice: DriveInvoice;
@@ -690,6 +691,8 @@ export default function DriveInvoiceModal({ invoice, authHeaders, onClose, onUpd
     review_status: reviewStatus,
   });
 
+  const [pagesKey, setPagesKey] = useState(0);
+
   const submit = async (reviewStatus: string) => {
     setSaving(true);
     setError("");
@@ -707,7 +710,27 @@ export default function DriveInvoiceModal({ invoice, authHeaders, onClose, onUpd
       // Approved, but the Hub already holds this invoice number for another
       // approved photo or another supplier, so it was not overwritten.
       const held = data.to_hub?.skipped_number_held as
-        { invoice_no: string; held_by: string; why: string }[] | undefined;
+        { invoice_no: string; held_by: string; why: string; held_by_invoice_id?: number | null; same_supplier?: boolean }[] | undefined;
+      const h0 = held?.[0];
+      // The same supplier's invoice already approved under this number: most
+      // often the second sheet of a long invoice (Kanan, 2026-12-11), which
+      // can be added as a page instead of being refused.
+      if (h0 && h0.held_by_invoice_id && h0.same_supplier && h0.why === "another approved photo"
+          && window.confirm(
+            `Invoice ${h0.invoice_no} from ${h0.held_by || "this supplier"} is already approved (row #${h0.held_by_invoice_id}).\n\n` +
+            "Is this photo ANOTHER PAGE of that same invoice?\n\n" +
+            "OK: add it as a page. Its lines join that invoice; the amount is counted once.\n" +
+            "Cancel: leave it. If it is a second photo of the same sheet, reject it.")) {
+        try {
+          await attachAsPage(invoice.id, h0.held_by_invoice_id, authHeaders);
+          setPagesKey((k) => k + 1);
+          onUpdated({ ...invoice, ...buildPayload("approved"), total_amount: null });
+          return;
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Could not add the page.");
+          return;
+        }
+      }
       if (held && held.length > 0) {
         window.alert(
           `Saved, but not sent to the Hub: invoice number ${held[0].invoice_no} is already held by ` +
@@ -715,6 +738,7 @@ export default function DriveInvoiceModal({ invoice, authHeaders, onClose, onUpd
           "If this is a second photo of the same invoice, reject it; if the number is wrong, correct it and approve again.",
         );
       }
+      setPagesKey((k) => k + 1);
       onUpdated({ ...invoice, ...buildPayload(reviewStatus) });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Network error");
@@ -962,6 +986,15 @@ export default function DriveInvoiceModal({ invoice, authHeaders, onClose, onUpd
             </button>
           </div>
         </div>
+
+        <InvoicePages
+          invoiceId={invoice.id}
+          city={invoice.city}
+          authHeaders={authHeaders}
+          refreshKey={pagesKey}
+          onChanged={(c) => onUpdated({ ...invoice, review_status: c.review_status as DriveInvoice["review_status"],
+            ...(c.page_of ? { total_amount: null } : {}) })}
+        />
 
         {/* Body */}
         <div className="flex flex-col lg:flex-row flex-1 overflow-hidden min-h-0">
