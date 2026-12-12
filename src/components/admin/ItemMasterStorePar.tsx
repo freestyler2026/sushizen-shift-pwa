@@ -99,7 +99,7 @@ export const SUPPLIER_ORDER_STORE: Record<string, string> = {
  */
 export default function ItemMasterStorePar(props: Props) {
   if (props.sourceType === "supplier") {
-    return <SupplierOrderPar branch={props.branch} />;
+    return <SupplierOrderPar branch={props.branch} items={props.items} />;
   }
   return <CountSheetStorePar {...props} />;
 }
@@ -411,6 +411,8 @@ interface SupplierRow {
   par_level_weekend: number | null;
   order_step?: number | null;
   is_active: boolean;
+  /** The Item Master item this row counts as (SUP-001 …). */
+  daily_inv_item_code?: string | null;
 }
 
 type SupField = "par_level_weekday" | "par_level_weekend" | "order_step";
@@ -422,7 +424,14 @@ const SUP_FIELDS: { key: SupField; label: string; title: string }[] = [
 
 const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
 
-function SupplierOrderPar({ branch }: { branch: string }) {
+/**
+ * The Ordered switch: Yusuke Uejima, 2026-12-12 -- Salmon moved from J&J
+ * Seafoods to the CK. He turned it off on the Item Master, but this screen,
+ * where a store's supplier list is edited, listed active rows only and had no
+ * switch, so the stores kept ordering it. A row turned off stays (with its
+ * history) and can be turned back on.
+ */
+function SupplierOrderPar({ branch, items }: { branch: string; items: StoreParItem[] }) {
   const store = SUPPLIER_ORDER_STORE[branch];
   const [rows, setRows] = useState<SupplierRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -431,6 +440,7 @@ function SupplierOrderPar({ branch }: { branch: string }) {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [onEdits, setOnEdits] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     if (!store) return;
@@ -442,8 +452,9 @@ function SupplierOrderPar({ branch }: { branch: string }) {
       });
       if (!res.ok) throw new Error(`Could not read ${branchLabel(branch)}'s supplier list (${res.status}).`);
       const d = (await res.json()) as { items?: SupplierRow[] };
-      setRows((d.items || []).filter((r) => r.is_active));
+      setRows(d.items || []);
       setEdits({});
+      setOnEdits({});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read the supplier list.");
     } finally {
@@ -459,7 +470,15 @@ function SupplierOrderPar({ branch }: { branch: string }) {
     const t = edits[key(r.id, f)];
     return t !== undefined && t.trim() !== current(r, f);
   };
-  const changedCount = rows.reduce((n, r) => n + SUP_FIELDS.filter((f) => changed(r, f.key)).length, 0);
+  const isOn = (r: SupplierRow) => onEdits[r.id] ?? r.is_active;
+  const onChanged = (r: SupplierRow) => isOn(r) !== r.is_active;
+  const changedCount = rows.reduce(
+    (n, r) => n + SUP_FIELDS.filter((f) => changed(r, f.key)).length + (onChanged(r) ? 1 : 0), 0);
+  /** Off on the Item Master but still on this store's supplier order. */
+  const offInMaster = (r: SupplierRow) => {
+    const it = r.daily_inv_item_code ? items.find((i) => i.item_code === r.daily_inv_item_code) : undefined;
+    return !!it && !it.is_active;
+  };
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -468,6 +487,8 @@ function SupplierOrderPar({ branch }: { branch: string }) {
   const bySupplier = useMemo(() => {
     const m: Record<string, SupplierRow[]> = {};
     for (const r of shown) (m[r.supplier_name] ??= []).push(r);
+    // Rows that are off go last, under the ones still ordered.
+    for (const list of Object.values(m)) list.sort((a, b) => Number(b.is_active) - Number(a.is_active));
     return Object.entries(m).sort(([a], [b]) => a.localeCompare(b));
   }, [shown]);
 
@@ -476,9 +497,10 @@ function SupplierOrderPar({ branch }: { branch: string }) {
     setNotice("");
     const blanked: string[] = [];
     const bad: string[] = [];
-    const patches: { row: SupplierRow; body: Partial<Record<SupField, number | null>> }[] = [];
+    const patches: { row: SupplierRow; body: Partial<Record<SupField, number | null>> & { is_active?: boolean } }[] = [];
     for (const r of rows) {
-      const body: Partial<Record<SupField, number | null>> = {};
+      const body: Partial<Record<SupField, number | null>> & { is_active?: boolean } = {};
+      if (onChanged(r)) body.is_active = isOn(r);
       for (const { key: f } of SUP_FIELDS) {
         if (!changed(r, f)) continue;
         const t = edits[key(r.id, f)].trim();
@@ -510,7 +532,11 @@ function SupplierOrderPar({ branch }: { branch: string }) {
         if (res.ok) saved++; else failed.push(`${row.item_name} (${res.status})`);
       }
       if (failed.length) setError(`Not saved: ${failed.join(", ")}.`);
-      if (saved) setNotice(`Saved ${saved} item${saved === 1 ? "" : "s"} for ${branchLabel(branch)}'s supplier orders.`);
+      const offNow = patches.filter((p) => p.body.is_active === false && !failed.some((f) => f.startsWith(p.row.item_name)));
+      if (saved) setNotice([
+        `Saved ${saved} item${saved === 1 ? "" : "s"} for ${branchLabel(branch)}'s supplier orders.`,
+        offNow.length ? `No longer ordered from the supplier: ${offNow.map((p) => p.row.item_name).join(", ")}.` : "",
+      ].filter(Boolean).join(" "));
       await load();
     } finally {
       setSaving(false);
@@ -535,7 +561,9 @@ function SupplierOrderPar({ branch }: { branch: string }) {
           <span className="text-zinc-300">Weekday Par</span>; the Friday delivery uses the{" "}
           <span className="text-zinc-300">Weekend Par</span>, since it carries Friday to Sunday.{" "}
           <span className="text-zinc-300">Order Step</span> rounds the order up (short 1.8 with a step of 0.5
-          orders 2); blank means no rounding.
+          orders 2); blank means no rounding.{" "}
+          Untick <span className="text-zinc-300">Ordered</span> to stop ordering an item from its supplier for
+          this store — for example one the Central Kitchen now buys. It stays on the list and can be ticked again.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[180px] flex-1">
@@ -543,7 +571,7 @@ function SupplierOrderPar({ branch }: { branch: string }) {
             <input className={`${INPUT_CLASS} pl-9`} placeholder="Search items or suppliers…" value={search}
               onChange={(e) => setSearch(e.target.value)} aria-label="Search supplier items" />
           </div>
-          <button type="button" onClick={() => setEdits({})} disabled={!changedCount || saving}
+          <button type="button" onClick={() => { setEdits({}); setOnEdits({}); }} disabled={!changedCount || saving}
             className={`${SECONDARY_BUTTON} flex items-center gap-1.5 text-xs disabled:opacity-40`}>
             <Undo2 className="h-3.5 w-3.5" />Discard
           </button>
@@ -581,14 +609,21 @@ function SupplierOrderPar({ branch }: { branch: string }) {
                   {SUP_FIELDS.map((f) => (
                     <th key={f.key} className={`${TABLE_HEADER} px-2 py-2 text-center`} title={f.title}>{f.label}</th>
                   ))}
+                  <th className={`${TABLE_HEADER} px-3 py-2 text-center`}
+                    title="Ticked: put on this store's supplier orders. Unticked: not ordered from the supplier.">Ordered</th>
                 </tr>
               </thead>
               <tbody>
                 {list.map((r) => (
-                  <tr key={r.id} className="border-b border-white/5 last:border-0">
+                  <tr key={r.id} className={`border-b border-white/5 last:border-0 ${isOn(r) ? "" : "opacity-60"}`}>
                     <td className="px-4 py-2">
-                      <div className="text-zinc-100">{r.item_name}</div>
+                      <div className={isOn(r) ? "text-zinc-100" : "text-zinc-400 line-through decoration-zinc-600"}>{r.item_name}</div>
                       <div className="text-[11px] text-zinc-600">{r.item_code}</div>
+                      {isOn(r) && offInMaster(r) && (
+                        <div className="mt-0.5 text-[11px] text-amber-300">
+                          Off on the Item Master, but still ordered from {r.supplier_name} here — untick Ordered to stop.
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-center text-xs text-zinc-400">{r.unit}</td>
                     {SUP_FIELDS.map(({ key: f, label }) => {
@@ -611,6 +646,22 @@ function SupplierOrderPar({ branch }: { branch: string }) {
                         </td>
                       );
                     })}
+                    <td className="px-3 py-1.5 text-center">
+                      <label className={`inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 ${
+                        onChanged(r) ? "bg-amber-400/10 ring-1 ring-amber-400/60" : ""}`}>
+                        <input type="checkbox" checked={isOn(r)}
+                          aria-label={`Order ${r.item_name} from ${r.supplier_name}`}
+                          onChange={(e) => {
+                            const v = e.target.checked;
+                            setOnEdits((p) => {
+                              const n = { ...p };
+                              if (v === r.is_active) delete n[r.id]; else n[r.id] = v;
+                              return n;
+                            });
+                          }}
+                          className="h-4 w-4 accent-violet-500" />
+                      </label>
+                    </td>
                   </tr>
                 ))}
               </tbody>

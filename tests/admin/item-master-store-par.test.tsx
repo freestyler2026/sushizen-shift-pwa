@@ -149,7 +149,8 @@ const SUPPLIER_LIST = {
   ok: true, store: "TAFT",
   items: [
     { id: 31, item_code: "SEAFOOD-001", item_name: "Fresh Salmon Fillet (1pkt=1.5-1.8kg)", unit: "kg",
-      supplier_name: "Three-S", par_level: 35, par_level_weekday: 28, par_level_weekend: 35, order_step: null, is_active: true },
+      supplier_name: "Three-S", par_level: 35, par_level_weekday: 28, par_level_weekend: 35, order_step: null, is_active: true,
+      daily_inv_item_code: "SUP-001" },
     { id: 32, item_code: "VEG-001", item_name: "Cabbage", unit: "kg", supplier_name: "Veg Co",
       par_level: 2, par_level_weekday: null, par_level_weekend: null, order_step: 0.5, is_active: true },
     { id: 33, item_code: "VEG-OLD", item_name: "Old Lettuce", unit: "kg", supplier_name: "Veg Co",
@@ -179,7 +180,49 @@ describe("Item Master — Supplier tab edits the supplier ordering list", () => 
     // No weekday / weekend par: the plain par it orders against shows in grey.
     expect(box("Weekday Par for Cabbage").placeholder).toBe("2");
     expect(box("Order Step for Cabbage").value).toBe("0.5");
-    expect(screen.queryByText("Old Lettuce")).toBeNull();
+    // A row that is off is listed, unticked, so it can be turned back on.
+    expect((screen.getByLabelText("Order Old Lettuce from Veg Co") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("Order Cabbage from Veg Co") as HTMLInputElement).checked).toBe(true);
+  });
+
+  // Yusuke, 2026-12-12: Salmon moved to the CK; this screen had no way to stop
+  // a store ordering it from the supplier.
+  it("unticking Ordered stops the supplier order, and turning one back on sends that", async () => {
+    mockSupplier();
+    render(<ItemMasterStorePar city="manila" branch="CUBAO" sourceType="supplier" items={ITEMS}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    await screen.findByText("Cabbage");
+    fireEvent.click(screen.getByLabelText("Order Fresh Salmon Fillet (1pkt=1.5-1.8kg) from Three-S"));
+    fireEvent.click(screen.getByLabelText("Order Old Lettuce from Veg Co"));
+    fireEvent.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+    const patch = (id: number) => calls.find((c) => c.method === "PATCH" && c.url.endsWith(`/catalog/CUB/${id}`))!.body;
+    expect(patch(31)).toEqual({ is_active: false });
+    expect(patch(33)).toEqual({ is_active: true });
+    expect((await screen.findByRole("status")).textContent)
+      .toContain("No longer ordered from the supplier: Fresh Salmon Fillet (1pkt=1.5-1.8kg).");
+  });
+
+  it("ticking it back before saving is no change", async () => {
+    mockSupplier();
+    render(<ItemMasterStorePar city="manila" branch="CUBAO" sourceType="supplier" items={ITEMS}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    await screen.findByText("Cabbage");
+    const sw = screen.getByLabelText("Order Cabbage from Veg Co");
+    fireEvent.click(sw);
+    expect(screen.getByRole("button", { name: "Save 1 change" })).toBeTruthy();
+    fireEvent.click(sw);
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("an item off on the Item Master but still ordered here says so", async () => {
+    mockSupplier();
+    const offInMaster = ITEMS.map((i) => (i.item_code === "SUP-001" ? { ...i, is_active: false } : i));
+    render(<ItemMasterStorePar city="manila" branch="CUBAO" sourceType="supplier" items={offInMaster}
+      sections={["SUPPLIER"]} sectionTitle={(s) => s} />);
+    expect(await screen.findByText(/Off on the Item Master, but still ordered from Three-S here/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Order Fresh Salmon Fillet (1pkt=1.5-1.8kg) from Three-S"));
+    expect(screen.queryByText(/Off on the Item Master/)).toBeNull();
   });
 
   it("sends only the numbers that changed, one row at a time", async () => {
