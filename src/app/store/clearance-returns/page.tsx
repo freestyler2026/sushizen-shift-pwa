@@ -5,7 +5,7 @@
  * kitchen: uniforms, knives, keys. The count issued and the count returned, not
  * a tick. Signed by the manager's own account, at a kitchen (the server checks
  * the location). The rest of clearance — laptop / phone, exit interview,
- * documents and the employee's signature — is HR's, at the office; nothing on
+ * documents and the employee's signature — is HR's; nothing on
  * this screen clears the case (owner, 2026-11-22).
  */
 
@@ -120,7 +120,7 @@ export default function LeaverReturnsPage() {
         <h1 className={T_PAGE_TITLE}>Leaver Returns</h1>
         <p className="mt-1 text-sm text-zinc-400">
           Record what a leaver hands back at the kitchen. Count what was issued and what came back.
-          Laptop, phone, exit interview and the final signature are done by HR at the office.
+          Laptop, phone, exit interview and the final signature are done by HR.
         </p>
       </div>
       {loading && <p className={T_CAPTION}>Loading…</p>}

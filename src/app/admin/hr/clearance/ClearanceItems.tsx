@@ -6,8 +6,9 @@
  * A Manila leaver was marked SEPARATED with no case and sent to the CK to have a
  * paper signed; a Dubai case went Draft -> Payment Done in 13 seconds by one
  * person. The rules are on the server (app/db_clearance.py): this shows what is
- * left, lets HR sign the office items at the office, and says whose approval
- * is next (owner, 2026-11-22).
+ * left, lets HR sign the items, and says whose approval is next (owner,
+ * 2026-11-22). HR signs from anywhere -- the place is recorded and a signature
+ * away from every site is shown so (Peter, 2026-12-12: a last pay done from home).
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -110,6 +111,11 @@ function ItemForm({ c, item, data, onSigned }: {
   const [companyId, setCompanyId] = useState(false);
   const [signedName, setSignedName] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
+  // An employee who has already left: HR goes on without the signature, saying why
+  // (owner, 2026-12-12). Otherwise the employee signs in person at a store, the CK
+  // or the Back Office -- the server checks the place.
+  const [noSignature, setNoSignature] = useState(false);
+  const [noSignatureReason, setNoSignatureReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const employee = c.staff_name || c.employee_name;
@@ -118,16 +124,24 @@ function ItemForm({ c, item, data, onSigned }: {
     setBusy(true);
     setErr("");
     try {
-      // Manila office items are checked against the Back Office; Dubai's are not.
+      // The place is recorded, not checked, for HR: no location still signs, and
+      // the record says so (Peter, 2026-12-12). The server refuses a store or CK
+      // manager away from a kitchen.
       let at: { lat?: number; lng?: number } = {};
-      if (data.office_location_checked || item.where === "kitchen") {
+      try {
         at = await getPosition();
+      } catch {
+        at = {};
       }
       const body: Record<string, unknown> = { ...at, notes };
       if (item.kind === "return") Object.assign(body, { qty_issued: issued, qty_returned: returned, unit_value: value });
       if (item.item_key === "EXIT_INTERVIEW") body.reason = reason;
       if (item.item_key === "DOCUMENTS") Object.assign(body, { resignation_letter: letter, company_id_returned: companyId });
-      if (item.item_key === "EMPLOYEE_SIGN") Object.assign(body, { signed_name: signedName, signature });
+      if (item.item_key === "EMPLOYEE_SIGN") {
+        Object.assign(body, noSignature
+          ? { no_signature: true, no_signature_reason: noSignatureReason }
+          : { signed_name: signedName, signature });
+      }
       const out = await postJson(`/api/admin/hr/clearance/${c.id}/items/${item.item_key}`, body);
       onSigned(out as unknown as ClearanceItemsResponse);
     } catch (e) {
@@ -187,9 +201,24 @@ function ItemForm({ c, item, data, onSigned }: {
             )}
             <p className="mt-1">Deducted from final pay for property: <span className="font-semibold">{money(data.property_deduction, data.currency)}</span></p>
           </div>
-          <label className="block space-y-1"><span className={T_LABEL}>Employee types their full name: {employee}</span>
-            <input className={INPUT_CLASS} aria-label="Employee full name" value={signedName} onChange={(e) => setSignedName(e.target.value)} /></label>
-          <SignaturePad onChange={setSignature} />
+          {data.employee_left && (
+            <label className="flex items-start gap-2 text-sm text-zinc-300">
+              <input type="checkbox" className="mt-1" checked={noSignature} onChange={(e) => setNoSignature(e.target.checked)} />
+              <span>The employee has already left and cannot sign — go on without the signature</span>
+            </label>
+          )}
+          {noSignature ? (
+            <textarea className={TEXTAREA_CLASS} rows={2} aria-label="Why there is no signature" value={noSignatureReason}
+              onChange={(e) => setNoSignatureReason(e.target.value)}
+              placeholder="Why there is no signature (e.g. terminated, not answering calls)" />
+          ) : (
+            <>
+              <p className={T_CAPTION}>The employee signs in person, at a store, the CK or the Back Office.</p>
+              <label className="block space-y-1"><span className={T_LABEL}>Employee types their full name: {employee}</span>
+                <input className={INPUT_CLASS} aria-label="Employee full name" value={signedName} onChange={(e) => setSignedName(e.target.value)} /></label>
+              <SignaturePad onChange={setSignature} />
+            </>
+          )}
         </div>
       )}
       {item.item_key !== "EMPLOYEE_SIGN" && (
@@ -221,14 +250,17 @@ function ItemRow({ c, item, data, canSign, onSigned }: {
           <p className="text-sm font-medium text-white">{item.label}</p>
           <p className={T_CAPTION}>
             {item.where === "kitchen"
-              ? "Kitchen manager or HR, at a kitchen"
-              : `HR${data.signers?.length ? ` (${data.signers.join(", ")})` : ""}, at the office${data.office_location_checked ? "" : " or online"}`}
+              ? "Kitchen manager at a kitchen, or HR"
+              : `HR${data.signers?.length ? ` (${data.signers.join(", ")})` : ""}`}
           </p>
           {item.status === "done" && (
             <p className="mt-1 text-xs text-zinc-400">
               {item.kind === "return" && `${item.qty_returned} of ${item.qty_issued} returned · `}
               {typeof details.reason === "string" && `${details.reason} · `}
-              {item.signed_by} · {item.sign_place}
+              {item.signed_by} ·{" "}
+              <span className={item.sign_place.startsWith("Away from the office") ? "text-amber-300" : undefined}>
+                {item.sign_place}
+              </span>
               {item.signed_at && ` · ${new Date(item.signed_at).toLocaleString()}`}
             </p>
           )}
@@ -237,7 +269,13 @@ function ItemRow({ c, item, data, canSign, onSigned }: {
           {!!item.deduction && <p className="text-xs text-rose-300">Deducted: {money(item.deduction, data.currency)}</p>}
         </div>
         <div className="flex flex-col items-end gap-1">
-          {item.status === "done" ? <span className={BADGE_SUCCESS}>Signed</span> : <span className={BADGE_WARNING}>Pending</span>}
+          {item.status !== "done" ? (
+            <span className={BADGE_WARNING}>Pending</span>
+          ) : details.no_signature ? (
+            <span className={BADGE_WARNING}>No signature</span>
+          ) : (
+            <span className={BADGE_SUCCESS}>Signed</span>
+          )}
           {canSign && (
             <button className="text-xs text-violet-300 hover:text-violet-200" onClick={() => setOpen((o) => !o)}>
               {open ? "Close" : item.status === "done" ? "Change" : "Sign"}

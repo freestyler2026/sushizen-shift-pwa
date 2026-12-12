@@ -47,6 +47,8 @@ export type ClearanceItemsResponse = {
   currency: string;
   exit_reasons: string[];
   office_location_checked: boolean;
+  /** Last working day is past: the employee's signature may be gone without, with a reason. */
+  employee_left?: boolean;
   /** Who signs the office items (HR approvers + checklist signers). */
   signers?: string[];
   /** Approved before the checklist existed: nothing to sign to go on. */

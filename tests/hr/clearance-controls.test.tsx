@@ -139,6 +139,70 @@ describe("Clearance items on the HR Clearance page", () => {
   });
 });
 
+describe("HR signs from anywhere (Peter, 2026-12-12)", () => {
+  it("signs with location blocked, and a signature away from the office is shown so", async () => {
+    Object.defineProperty(global.navigator, "geolocation", {
+      configurable: true,
+      value: { getCurrentPosition: (_ok: unknown, fail: (e: unknown) => void) => fail({ code: 1 }) },
+    });
+    const r = itemsResponse(["hr"]);
+    const signed = { ...r, items: [{ ...r.items[0], signed_by: "Peter Villafuerte",
+      sign_place: "Away from the office: 2.0 km from Back Office Manila" }, r.items[1]] };
+    routes.push([/\/items$/, "GET", () => [200, r]]);
+    routes.push([/\/items\/EXIT_INTERVIEW$/, "POST", () => [200, signed]]);
+    const { ClearanceItemsSection } = await import("@/app/admin/hr/clearance/ClearanceItems");
+    render(<ClearanceItemsSection c={CASE} onCaseChanged={() => {}} />);
+    await screen.findByText(/1 to sign/);
+    fireEvent.click(screen.getByText("Sign"));
+    fireEvent.change(screen.getByLabelText("Reason for leaving"), { target: { value: "Studies" } });
+    fireEvent.change(screen.getByLabelText("Exit interview (reason for leaving) notes"), { target: { value: "Back to college in January." } });
+    fireEvent.click(screen.getAllByText("Sign").at(-1)!);
+    const away = await screen.findByText("Away from the office: 2.0 km from Back Office Manila");
+    expect(away.className).toContain("text-amber-300");
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.body).not.toHaveProperty("lat");
+  });
+});
+
+describe("The employee's signature (owner, 2026-12-12)", () => {
+  const signItem = { id: "s1", case_id: "c9", item_key: "EMPLOYEE_SIGN", label: "Employee's confirmation signature",
+    where: "office", kind: "sign", status: "pending", qty_issued: null, qty_returned: null, unreturned: 0, notes: "",
+    signed_by: "", signed_as: "", signed_at: null, sign_place: "" };
+
+  it("an employee who already left: HR goes on without the signature, giving the reason", async () => {
+    const r = { ...itemsResponse(["hr"]), items: [signItem], missing: [signItem.label], employee_left: true };
+    const done = { ...r, missing: [], complete: true, items: [{ ...signItem, status: "done", signed_by: "Peter Villafuerte",
+      sign_place: "Away from the office: no location shared", notes: "No employee signature: the employee had already left.",
+      details: { no_signature: true, reason: "Terminated 15 Nov, not answering calls." } }] };
+    routes.push([/\/items$/, "GET", () => [200, r]]);
+    routes.push([/\/items\/EMPLOYEE_SIGN$/, "POST", () => [200, done]]);
+    const { ClearanceItemsSection } = await import("@/app/admin/hr/clearance/ClearanceItems");
+    render(<ClearanceItemsSection c={CASE} onCaseChanged={() => {}} />);
+    await screen.findByText(/1 to sign/);
+    fireEvent.click(screen.getByText("Sign"));
+    expect(screen.getByText(/signs in person, at a store, the CK or the Back Office/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/already left and cannot sign/));
+    expect(screen.queryByLabelText("Employee full name")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Why there is no signature"), { target: { value: "Terminated 15 Nov, not answering calls." } });
+    fireEvent.click(screen.getAllByText("Sign").at(-1)!);
+    expect(await screen.findByText("No signature")).toBeTruthy();
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.body).toMatchObject({ no_signature: true, no_signature_reason: "Terminated 15 Nov, not answering calls." });
+    expect(post.body).not.toHaveProperty("signature");
+  });
+
+  it("an employee still working has no way around signing", async () => {
+    const r = { ...itemsResponse(["hr"]), items: [signItem], missing: [signItem.label], employee_left: false };
+    routes.push([/\/items$/, "GET", () => [200, r]]);
+    const { ClearanceItemsSection } = await import("@/app/admin/hr/clearance/ClearanceItems");
+    render(<ClearanceItemsSection c={CASE} onCaseChanged={() => {}} />);
+    await screen.findByText(/1 to sign/);
+    fireEvent.click(screen.getByText("Sign"));
+    expect(screen.queryByLabelText(/already left and cannot sign/)).toBeNull();
+    expect(screen.getByLabelText("Employee full name")).toBeTruthy();
+  });
+});
+
 describe("Who signs the checklist (HR Manager, 2026-11-24)", () => {
   it("the HR assistant, a checklist signer, gets Sign on a case in Draft", async () => {
     const r = itemsResponse(["payroll", "checklist"]);
@@ -148,7 +212,7 @@ describe("Who signs the checklist (HR Manager, 2026-11-24)", () => {
     render(<ClearanceItemsSection c={CASE} onCaseChanged={() => {}} />);
     await screen.findByText(/1 to sign/);
     expect(screen.getAllByText("Sign").length).toBeGreaterThan(0);
-    expect(screen.getByText(/HR \(Peter Villafuerte, Camilla Gadingan\), at the office/)).toBeTruthy();
+    expect(screen.getByText("HR (Peter Villafuerte, Camilla Gadingan)")).toBeTruthy();
   });
 
   it("a case approved before the checklist says so and points to the next approval", async () => {
