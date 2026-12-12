@@ -21,6 +21,7 @@ import { RefreshCw, AlertCircle, CheckCircle, Search, Zap, Package, Plus, Trash2
 import { useRouter } from "next/navigation";
 import SelectDark from "@/components/SelectDark";
 import { CK_SUPPLIER, isCkType, supplierForOrderType } from "@/lib/catalog-ck-supplier";
+import CkItemPicker, { findCkName, type CkName } from "@/components/admin/CkItemPicker";
 
 type CatalogRow = {
   id: string;
@@ -86,6 +87,8 @@ export default function ProcurementCatalogPage() {
   const [editRow, setEditRow] = useState<CatalogRow | null>(null);
   const [editForm, setEditForm] = useState<Partial<CatalogRow>>({});
   const [saving, setSaving] = useState(false);
+  // The CK item names the picker loaded, to refuse a Store → CK name not in them.
+  const [ckNames, setCkNames] = useState<CkName[] | null>(null);
 
   // Delete confirmation
   const [deleteConfirm, setDeleteConfirm] = useState<CatalogRow | null>(null);
@@ -414,6 +417,22 @@ export default function ProcurementCatalogPage() {
 
   async function saveEdit() {
     if (!editRow || !editForm.item_name) return;
+    // A Store → CK row is found by its name when a store orders from the CK.
+    // A name the CK does not use prices nothing, so it is refused -- except a
+    // row already saved under it and left as it was, which can still be
+    // opened to fix its price or switch it off.
+    let itemName = editForm.item_name;
+    if (isCkType(editForm.order_type)) {
+      const hit = ckNames ? findCkName(ckNames, itemName) : null;
+      const unchanged = !!editRow.id && editRow.item_name === itemName && isCkType(editRow.order_type);
+      if (hit) itemName = hit.name;
+      else if (!unchanged) {
+        setError(ckNames
+          ? `"${itemName}" is not on the Item Master or CK Par Levels. Pick the CK item from the list.`
+          : "The CK item list has not loaded yet. Wait a moment and save again.");
+        return;
+      }
+    }
     setSaving(true);
     setError("");
     try {
@@ -426,6 +445,7 @@ export default function ProcurementCatalogPage() {
             pin,
             rows: [{
               ...editForm,
+              item_name: itemName,
               supplier_name: isCkType(editForm.order_type) && !(editForm.supplier_name ?? "").trim()
                 ? CK_SUPPLIER : editForm.supplier_name,
               city,
@@ -435,7 +455,7 @@ export default function ProcurementCatalogPage() {
         requestedBy,
         pin,
       );
-      setSuccessMsg(`"${editForm.item_name}" updated.`);
+      setSuccessMsg(`"${itemName}" updated.`);
       setEditRow(null);
       await load();
     } catch (e: unknown) {
@@ -1019,8 +1039,33 @@ export default function ProcurementCatalogPage() {
             <h2 className={T_CARD_TITLE}>{editForm.id ? "Edit Catalog Item" : "Add New Catalog Item"}</h2>
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
+                <label className={`${T_LABEL} mb-1 block`}>Order Type</label>
+                <SelectDark
+                  className={SELECT_CLASS}
+                  value={editForm.order_type ?? ""}
+                  onChange={(v) => setEditForm((f) => ({ ...f, order_type: v, supplier_name: supplierForOrderType(f.supplier_name, v) }))}
+                  options={[
+                    { value: "CK", label: "Store → CK" },
+                    { value: "WH", label: "Store → WH" },
+                    { value: "Supplier", label: "Store → Supplier" },
+                    { value: "CK_WH_to_supplier", label: "CK/WH → Supplier" },
+                  ]}
+                />
+              </div>
+              <div className="col-span-2">
                 <label className={`${T_LABEL} mb-1 block`}>Item Name</label>
-                <input className={INPUT_CLASS} value={editForm.item_name ?? ""} onChange={(e) => setEditForm((f) => ({ ...f, item_name: e.target.value }))} />
+                {isCkType(editForm.order_type) ? (
+                  <CkItemPicker
+                    city={city}
+                    value={editForm.item_name ?? ""}
+                    priced={new Set(rows.filter((r) => isCkType(r.order_type) && r.active && r.id !== editForm.id)
+                      .map((r) => r.item_name.trim().toLowerCase()))}
+                    onLoaded={setCkNames}
+                    onPick={(n) => setEditForm((f) => ({ ...f, item_name: n.name, unit: n.unit || f.unit }))}
+                  />
+                ) : (
+                  <input className={INPUT_CLASS} aria-label="Item Name" value={editForm.item_name ?? ""} onChange={(e) => setEditForm((f) => ({ ...f, item_name: e.target.value }))} />
+                )}
               </div>
               <div>
                 <label className={`${T_LABEL} mb-1 block`}>Supplier</label>
@@ -1079,20 +1124,6 @@ export default function ProcurementCatalogPage() {
               <div>
                 <label className={`${T_LABEL} mb-1 block`}>Order Step</label>
                 <input className={INPUT_CLASS} type="number" min="0" step="0.001" placeholder="e.g. 0.25" value={editForm.order_step ?? ""} onChange={(e) => setEditForm((f) => ({ ...f, order_step: e.target.value === "" ? null : parseFloat(e.target.value) }))} />
-              </div>
-              <div>
-                <label className={`${T_LABEL} mb-1 block`}>Order Type</label>
-                <SelectDark
-                  className={SELECT_CLASS}
-                  value={editForm.order_type ?? ""}
-                  onChange={(v) => setEditForm((f) => ({ ...f, order_type: v, supplier_name: supplierForOrderType(f.supplier_name, v) }))}
-                  options={[
-                    { value: "CK", label: "Store → CK" },
-                    { value: "WH", label: "Store → WH" },
-                    { value: "Supplier", label: "Store → Supplier" },
-                    { value: "CK_WH_to_supplier", label: "CK/WH → Supplier" },
-                  ]}
-                />
               </div>
               <div>
                 <label className={`${T_LABEL} mb-1 block`}>Store Scope</label>
