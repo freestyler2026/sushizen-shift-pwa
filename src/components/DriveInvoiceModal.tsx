@@ -992,6 +992,7 @@ export default function DriveInvoiceModal({ invoice, authHeaders, onClose, onUpd
           city={invoice.city}
           authHeaders={authHeaders}
           refreshKey={pagesKey}
+          fileName={invoice.drive_file_name}
           onChanged={(c) => onUpdated({ ...invoice, review_status: c.review_status as DriveInvoice["review_status"],
             ...(c.page_of ? { total_amount: null } : {}) })}
         />

@@ -17,6 +17,11 @@ import { money } from "@/lib/currency";
 interface Candidate {
   id: number; vendor_name: string; invoice_number: string; invoice_date: string | null;
   total_amount: number | null; store_name: string; lines: number; review_status?: string;
+  file_name?: string; uploaded_at?: string | null; reviewed_by?: string; reviewed_at?: string | null;
+  /** Byte for byte the same file as this photo; null when either has no fingerprint. */
+  same_file?: boolean | null;
+  /** What the Supplier Invoice Hub holds from that photo. */
+  in_hub?: { invoice_no: string; grand_total: number | null } | null;
 }
 interface PagesInfo {
   page_of: number | null;
@@ -42,12 +47,15 @@ interface Props {
   authHeaders: Record<string, string>;
   refreshKey: number;
   onChanged: (change: { review_status: string; page_of: number | null }) => void;
+  /** This photo's file name, for the side-by-side view. */
+  fileName?: string;
 }
 
-export default function InvoicePages({ invoiceId, city, authHeaders, refreshKey, onChanged }: Props) {
+export default function InvoicePages({ invoiceId, city, authHeaders, refreshKey, onChanged, fileName }: Props) {
   const [info, setInfo] = useState<PagesInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [compare, setCompare] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -114,13 +122,117 @@ export default function InvoicePages({ invoiceId, city, authHeaders, refreshKey,
             A long invoice printed on two sheets: add this photo as its next page — its lines join that invoice, the amount is
             counted once. A second photo of the same sheet: Reject.
           </p>
-          <button type="button" disabled={busy} onClick={() => void attach(c.id)}
-            className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50">
-            {busy ? "Adding…" : `Add as another page of row #${c.id}`}
-          </button>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setCompare(true)} data-testid="compare-registered"
+              className="rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/30">
+              Compare with row #{c.id} side by side
+            </button>
+            <button type="button" disabled={busy} onClick={() => void attach(c.id)}
+              className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50">
+              {busy ? "Adding…" : `Add as another page of row #${c.id}`}
+            </button>
+          </div>
         </div>
       ) : null}
+      {compare && c && (
+        <ComparePhotos thisId={invoiceId} thisFile={fileName || ""} other={c} city={city} authHeaders={authHeaders} busy={busy}
+          onAttach={() => { setCompare(false); void attach(c.id); }} onClose={() => setCompare(false)} />
+      )}
       {error && <p className="mx-5 mt-1 text-xs text-red-300">{error}</p>}
     </>
+  );
+}
+
+/** One Inbox photo, fetched through the server (only the upload service
+ *  account can read the Drive file). */
+function usePhoto(id: number, authHeaders: Record<string, string>) {
+  const [state, setState] = useState<{ photo: string | null; failed: boolean }>({ photo: null, failed: false });
+  useEffect(() => {
+    let alive = true;
+    setState({ photo: null, failed: false });
+    fetch(`/api/admin/drive-invoices/${id}/file`, { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d) => { if (alive) setState({ photo: d?.photo ?? null, failed: !d?.photo }); })
+      .catch(() => { if (alive) setState({ photo: null, failed: true }); });
+    return () => { alive = false; };
+  }, [id, authHeaders]);
+  return state;
+}
+
+function PhotoPane({ id, title, lines, authHeaders }: {
+  id: number; title: string; lines: string[]; authHeaders: Record<string, string>;
+}) {
+  const { photo, failed } = usePhoto(id, authHeaders);
+  const [big, setBig] = useState(false);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-white/10 bg-black/30">
+      <div className="border-b border-white/10 px-3 py-2 text-xs">
+        <p className="font-semibold text-white">{title}</p>
+        {lines.filter(Boolean).map((l) => <p key={l} className="text-white/55">{l}</p>)}
+      </div>
+      <div className={`min-h-0 flex-1 overflow-auto p-2 ${big ? "cursor-zoom-out" : "cursor-zoom-in"}`}
+           onClick={() => setBig((b) => !b)} title={big ? "Click to fit" : "Click to enlarge"}>
+        {photo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={photo} alt={title} className={big ? "max-w-none w-[200%]" : "mx-auto max-h-full w-auto object-contain"} />
+        ) : (
+          <p className="p-4 text-xs text-white/40">{failed ? "The photo could not be loaded." : "Loading the photo…"}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** This photo and the registered one, side by side (Kanan, 2026-12-14: the
+ *  banner named "row #7351", but that photo was nowhere she could see it, so
+ *  whether the photo set aside was the same sheet could not be decided). */
+function ComparePhotos({ thisId, thisFile, other, city, authHeaders, busy, onAttach, onClose }: {
+  thisId: number; thisFile: string; other: Candidate; city: string; authHeaders: Record<string, string>;
+  busy: boolean; onAttach: () => void; onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  const day = (v?: string | null) => (v ? String(v).slice(0, 10) : "");
+  const registered = [
+    other.file_name ? `File ${other.file_name}` : "",
+    [other.vendor_name, other.invoice_number, other.invoice_date].filter(Boolean).join(" · "),
+    `${other.total_amount != null ? money(city, other.total_amount) : "no total"} · ${other.lines} line${other.lines === 1 ? "" : "s"}${other.store_name ? ` · ${other.store_name}` : ""}`,
+    other.uploaded_at ? `Uploaded ${day(other.uploaded_at)}` : "",
+    other.review_status === "approved" || !other.review_status
+      ? `Approved${other.reviewed_by ? ` by ${other.reviewed_by}` : ""}${other.reviewed_at ? ` on ${day(other.reviewed_at)}` : ""}`
+      : `In the Inbox (${other.review_status.replace("_", " ")})`,
+    other.in_hub
+      ? `In the Supplier Invoice Hub as ${other.in_hub.invoice_no}${other.in_hub.grand_total != null ? ` (${money(city, other.in_hub.grand_total)})` : ""}, read from this photo`
+      : "",
+  ];
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-black/85 p-3 backdrop-blur-sm" role="dialog" aria-label="Compare photos"
+         data-testid="compare-photos">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
+        <p>
+          {other.same_file === true ? (
+            <span className="font-semibold text-amber-200">The same file was uploaded twice (identical bytes). </span>
+          ) : null}
+          Is this photo the same sheet as row #{other.id}, or the next page of it? Click a photo to enlarge it.
+        </p>
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={busy} onClick={onAttach}
+            className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50">
+            Another page — add it to row #{other.id}
+          </button>
+          <button type="button" onClick={onClose}
+            className="rounded-lg border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/20">
+            Close
+          </button>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        <PhotoPane id={thisId} title={`This photo (row #${thisId})`} lines={thisFile ? [`File ${thisFile}`] : []} authHeaders={authHeaders} />
+        <PhotoPane id={other.id} title={`Registered: row #${other.id}`} lines={registered} authHeaders={authHeaders} />
+      </div>
+    </div>
   );
 }

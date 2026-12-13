@@ -81,6 +81,36 @@ describe("A second sheet of the same invoice", () => {
     confirm.mockRestore(); alert.mockRestore();
   });
 
+  it("shows the registered photo beside a rejected copy, with what was registered from it", async () => {
+    // Kanan, 2026-12-14: SUNBERRY SLI484517 -- "already approved as row #7351",
+    // and nowhere to see row #7351's photo.
+    const REG = { id: 7351, vendor_name: "SUNBERRY VEGETABLES AND FRUITS TRADING - L.L.C", invoice_number: "SLI484517",
+      invoice_date: "2026-11-09", total_amount: 387.58, store_name: "Arjan", lines: 12, review_status: "approved",
+      file_name: "2026-11-09_SLI484517.jpg", uploaded_at: "2026-11-09T07:20:59Z", reviewed_by: "Caila Macararanga",
+      reviewed_at: "2026-11-10T16:17:07Z", same_file: false, in_hub: { invoice_no: "SLI484517", grand_total: 387.58 } };
+    serve({ page_of: null, pages: [], duplicate_of: 7351, main_candidate: REG });
+    render(<DriveInvoiceModal invoice={invoice({ id: 7388, drive_file_name: "IMG_9050.jpg", review_status: "rejected",
+      vendor_name: REG.vendor_name, invoice_number: "SLI484517" })} authHeaders={{}} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(await screen.findByTestId("compare-registered"));
+    const view = await screen.findByTestId("compare-photos");
+    expect(view.textContent).toMatch(/This photo \(row #7388\)File IMG_9050.jpg/);
+    expect(view.textContent).toMatch(/Registered: row #7351File 2026-11-09_SLI484517.jpg/);
+    expect(view.textContent).toMatch(/Approved by Caila Macararanga on 2026-11-10/);
+    expect(view.textContent).toMatch(/In the Supplier Invoice Hub as SLI484517 \(AED 387.58\), read from this photo/);
+    expect(view.textContent).not.toMatch(/identical bytes/);
+    await waitFor(() => expect(calls("/7351/file")).toHaveLength(1));
+    expect(calls("/7388/file").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText("Close"));
+    expect(screen.queryByTestId("compare-photos")).toBeNull();
+  });
+
+  it("says when the two are the same file uploaded twice", async () => {
+    serve({ page_of: null, pages: [], duplicate_of: 6826, main_candidate: { ...MAIN, same_file: true } });
+    render(<DriveInvoiceModal invoice={invoice({ review_status: "rejected" })} authHeaders={{}} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(await screen.findByTestId("compare-registered"));
+    expect((await screen.findByTestId("compare-photos")).textContent).toMatch(/The same file was uploaded twice/);
+  });
+
   it("says when a photo is a page, and can undo it", async () => {
     serve({ page_of: 6826, pages: [], duplicate_of: null, main_candidate: null });
     render(<DriveInvoiceModal invoice={invoice({ review_status: "approved" })} authHeaders={{}} onClose={() => {}} onUpdated={() => {}} />);

@@ -337,6 +337,38 @@ describe("ProcurementInvoicesPage", () => {
     await screen.findByText(/Problem Data/i);
   });
 
+  it("shows the photo an invoice was registered from, and which photo is the rejected copy (Kanan, 2026-12-14)", async () => {
+    mockAuthReturn = { ...HQ_AUTH, city: "dubai" };
+    const ROW = { id: 1, market: "dubai", invoice_no: "SLI484517", invoice_date: "2026-11-09", supplier_name: "SUNBERRY",
+      currency: "AED", invoice_amount: 387.58, line_count: 12, quantity_total: 36.9, updated_at: "2026-12-12 16:01",
+      branch: "Arjan", po_number: "5937", photo_count: 1 };
+    mockProcurementJson = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith("/api/admin/procurement/invoices?")) return { rows: [ROW], total: 1, total_amount: 387.58 };
+      if (u.includes("/invoices/photo?")) return {
+        photo: "data:image/jpeg;base64,AAAA", showing: "drive_invoices:7351", linked: true, linked_count: 1,
+        photo_file_name: "2026-11-09_SLI484517.jpg", from_inbox: true, inbox_row: 7351, inbox_status: "approved",
+        inbox_reviewed_by: "Caila Macararanga", inbox_reviewed_at: "2026-11-10 16:17:07",
+        candidates: [
+          { source: "drive_invoices:7351", read_invoice_no: "SLI484517", read_amount: 387.58, photo_date: "2026-11-09",
+            linked: true, derived: true, number_matches: true, inbox_row: 7351, inbox_status: "approved" },
+          { source: "drive_invoices:7388", read_invoice_no: "SLI484517", read_amount: 387.58, photo_date: "2026-11-09",
+            number_matches: true, inbox_row: 7388, inbox_status: "rejected", duplicate_of: 7351 },
+        ] };
+      if (u.includes("invoice-detail")) return { market: "dubai", invoice_no: "SLI484517", summary: {}, lines: [] };
+      return { rows: [] };
+    }) as any;
+    render(<Page />);
+    expect(await screen.findByText(/📎 photo/)).toBeTruthy();
+    fireEvent.click(screen.getAllByText("SLI484517")[0]);
+    const badge = await screen.findByTestId("photo-from-inbox");
+    expect(badge.textContent).toMatch(/Registered from this photo — Inbox #7351 \(2026-11-09_SLI484517.jpg\), approved by Caila Macararanga on 2026-11-10/);
+    expect(screen.queryByText("Detach")).toBeNull();
+    expect(screen.queryByText(/closest photograph/)).toBeNull();
+    expect(screen.getByText(/Inbox #7388 · duplicate of #7351/)).toBeTruthy();
+    expect(screen.getByText(/Inbox #7351 · approved/)).toBeTruthy();
+  });
+
   it("keeps the link's city when the login city is another (ultra review 2026-10-22)", async () => {
     mockAuthReturn = { ...HQ_AUTH, city: "dubai" };
     window.history.pushState({}, "", "/admin/procurement/invoices?city=manila&invoice=842");

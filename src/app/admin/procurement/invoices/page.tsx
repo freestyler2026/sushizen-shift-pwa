@@ -403,6 +403,42 @@ const LINE_EDIT_FIELDS: FieldConfig[] = [
   { key: "notes", label: "Notes", type: "text" },
 ];
 
+/** Where an Inbox photo stands: which row it is and what became of it. */
+type InboxState = {
+  inbox_row?: number | null; inbox_status?: string;
+  duplicate_of?: number | null; page_of?: number | null;
+  inbox_reviewed_by?: string; inbox_reviewed_at?: string | null;
+};
+
+type PhotoCandidate = InboxState & {
+  source: string; vendor_name?: string | null; photo_date?: string | null;
+  store_code?: string | null; supplier_matches?: boolean;
+  file_name?: string | null; linked?: boolean; linked_by?: string | null;
+  read_invoice_no?: string | null; read_amount?: number | null;
+  read_currency?: string | null; number_matches?: boolean;
+  ocr_confirmed?: boolean;
+  /** The photo the Inbox read this invoice from (on the Hub row), not attached by hand. */
+  derived?: boolean;
+};
+
+/** The photo on screen, when it is the one the invoice was read from. */
+type InboxSource = {
+  from_inbox?: boolean; inbox_row?: number | null; inbox_status?: string;
+  inbox_reviewed_by?: string; inbox_reviewed_at?: string | null;
+};
+
+/** For a photo's button. Two photos of SLI484517 both read "SLI484517 ·
+ *  387.58" -- the approved one and the second copy the duplicate check set
+ *  aside -- and nothing said which was which (Kanan, 2026-12-14). */
+function inboxLabel(c: InboxState): string {
+  if (!c.inbox_row) return "";
+  const row = `Inbox #${c.inbox_row}`;
+  if (c.page_of) return `${row} · page of #${c.page_of}`;
+  if (c.duplicate_of && c.inbox_status === "rejected") return `${row} · duplicate of #${c.duplicate_of}`;
+  const st = c.inbox_status === "pending_review" ? "in review" : (c.inbox_status || "").replace(/_/g, " ");
+  return st ? `${row} · ${st}` : row;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -537,15 +573,8 @@ export default function ProcurementInvoicesPage() {
      *  rather than one the server guessed from supplier and date. */
     linked?: boolean;
     linked_count?: number;
-    candidates?: {
-      source: string; vendor_name?: string | null; photo_date?: string | null;
-      store_code?: string | null; supplier_matches?: boolean;
-      file_name?: string | null; linked?: boolean; linked_by?: string | null;
-      read_invoice_no?: string | null; read_amount?: number | null;
-      read_currency?: string | null; number_matches?: boolean;
-      ocr_confirmed?: boolean;
-    }[];
-  } | null>(null);
+    candidates?: PhotoCandidate[];
+  } & InboxSource | null>(null);
   /** Which of the day's photographs is on screen, when the first one was not
    *  this supplier's. Empty means "whichever the server picks". */
   const [photoSource, setPhotoSource] = useState<string>("");
@@ -1269,15 +1298,8 @@ export default function ProcurementInvoicesPage() {
       photo_vendor?: string | null; photo_date?: string | null;
       photo_store?: string | null; showing?: string | null;
       photo_file_name?: string | null; linked?: boolean; linked_count?: number;
-      candidates?: {
-        source: string; vendor_name?: string | null; photo_date?: string | null;
-        store_code?: string | null; supplier_matches?: boolean;
-        file_name?: string | null; linked?: boolean; linked_by?: string | null;
-        read_invoice_no?: string | null; read_amount?: number | null;
-        read_currency?: string | null; number_matches?: boolean;
-        ocr_confirmed?: boolean;
-      }[];
-    }>(
+      candidates?: PhotoCandidate[];
+    } & InboxSource>(
       `/api/admin/procurement/invoices/photo?${qs.toString()}`,
       { method: "GET" },
       requestedBy,
@@ -1296,6 +1318,11 @@ export default function ProcurementInvoicesPage() {
           linked: Boolean(d?.linked),
           linked_count: Number(d?.linked_count || 0),
           candidates: d?.candidates ?? [],
+          from_inbox: Boolean(d?.from_inbox),
+          inbox_row: d?.inbox_row ?? null,
+          inbox_status: d?.inbox_status ?? "",
+          inbox_reviewed_by: d?.inbox_reviewed_by ?? "",
+          inbox_reviewed_at: d?.inbox_reviewed_at ?? null,
         });
       })
       .catch(() => { if (alive) setInvoicePhoto({ photo: null, reason: "the photograph could not be loaded" }); })
@@ -2584,7 +2611,19 @@ export default function ProcurementInvoicesPage() {
                               later, so it is said in words and not left to the
                               reader to infer from the picture being there. */}
                           <div className="flex flex-wrap items-center gap-2 text-xs">
-                            {invoicePhoto.linked ? (
+                            {invoicePhoto.linked && invoicePhoto.from_inbox ? (
+                              // The Hub's figures were read from this photo when it
+                              // was approved in the Inbox: it is the registered one,
+                              // not a guess, and there is nothing to detach.
+                              <span className="rounded-lg border border-sky-500/30 bg-sky-500/15 px-2 py-1 text-sky-200"
+                                    data-testid="photo-from-inbox">
+                                📎 Registered from this photo
+                                {invoicePhoto.inbox_row ? ` — Inbox #${invoicePhoto.inbox_row}` : ""}
+                                {invoicePhoto.photo_file_name ? ` (${invoicePhoto.photo_file_name})` : ""}
+                                {invoicePhoto.inbox_reviewed_by ? `, approved by ${invoicePhoto.inbox_reviewed_by}` : ""}
+                                {invoicePhoto.inbox_reviewed_at ? ` on ${formatDate(invoicePhoto.inbox_reviewed_at)}` : ""}
+                              </span>
+                            ) : invoicePhoto.linked ? (
                               <>
                                 <span className="rounded-lg border border-sky-500/30 bg-sky-500/15 px-2 py-1 text-sky-200">
                                   📎 Attached to this invoice
@@ -2646,6 +2685,11 @@ export default function ProcurementInvoicesPage() {
                                     ? ` · ${Number(cand.read_amount).toFixed(2)}`
                                     : ""}
                                   {cand.photo_date ? ` · ${String(cand.photo_date).slice(0, 10)}` : ""}
+                                  {inboxLabel(cand) ? (
+                                    <span className={cand.inbox_status === "rejected" ? "text-rose-300" : "text-zinc-400"}>
+                                      {` · ${inboxLabel(cand)}`}
+                                    </span>
+                                  ) : null}
                                 </button>
                               ))}
                             </div>
@@ -2714,6 +2758,11 @@ export default function ProcurementInvoicesPage() {
                                   {cand.linked ? "📎 " : ""}
                                   {cand.read_invoice_no || cand.vendor_name || "unnamed"}
                                   {cand.photo_date ? ` · ${String(cand.photo_date).slice(0, 10)}` : ""}
+                                  {inboxLabel(cand) ? (
+                                    <span className={cand.inbox_status === "rejected" ? "text-rose-300" : "text-zinc-400"}>
+                                      {` · ${inboxLabel(cand)}`}
+                                    </span>
+                                  ) : null}
                                 </button>
                               ))}
                             </div>
