@@ -318,6 +318,11 @@ interface SalmonYield {
   main_portion_g: number;
   scrap_g: number;
   skin_g: number;
+  /** The form since 2026-12-13; null on the records before. */
+  belly_g?: number | null;
+  disposal_g?: number | null;
+  /** Which box each photo in photo_urls is of; "" or missing before 2026-12-13. */
+  photo_labels?: string[];
   waste_g: number;
   waste_pct: number;
   photo_url: string;
@@ -523,41 +528,42 @@ function pctColor(pct: number, parMin: number | null, parMax: number, alertDelta
   return { text: "text-emerald-400", bg: "bg-emerald-500/12 border-emerald-500/25" };
 }
 
+/**
+ * The salmon boxes, in the order the kitchen weighs them (yuejim, 2026-12-13).
+ * Before: Whole Salmon, Main Portion, Scrap — Decoration / Gunkan / Hosomaki,
+ * Salmon Skin. Each box has its own photo, sent with the box's name so the
+ * record says which photo is which even when one is skipped.
+ */
+type SalmonBox = "total" | "main" | "skin" | "belly" | "disposal";
+const SALMON_BOXES: { key: SalmonBox; label: string; hint: string; placeholder: string }[] = [
+  { key: "total",    label: "Total Weight",             hint: "100% reference",                        placeholder: "e.g. 5.20" },
+  { key: "main",     label: "Main Portion",             hint: "Par ≥67.5% | Alert if <65% or >70%",    placeholder: "e.g. 3.60" },
+  { key: "skin",     label: "Salmon Skin",              hint: "Par ≤22.5% | Alert if >25%",            placeholder: "e.g. 1.10" },
+  { key: "belly",    label: "Salmon Belly / Tail Meat", hint: "No par set yet",                        placeholder: "e.g. 0.40" },
+  { key: "disposal", label: "Scrap / Disposal",         hint: "No par set yet",                        placeholder: "e.g. 0.10" },
+];
+const SALMON_EXTRA = "Extra";
+const SALMON_PHOTO_SLOTS = [...SALMON_BOXES.map((b) => b.label), SALMON_EXTRA];
+const NEUTRAL = { text: "text-zinc-200", bg: "bg-white/5 border-white/10" };
+const emptySalmonKg = (): Record<SalmonBox, string> => ({ total: "", main: "", skin: "", belly: "", disposal: "" });
+const emptySalmonPhotos = (): (File | null)[] => SALMON_PHOTO_SLOTS.map(() => null);
+
 function SalmonPortioningSection({
-  enabled, onToggle,
-  wholeKg, onWholeKg,
-  mainKg, onMainKg,
-  scrapKg, onScrapKg,
-  skinKg, onSkinKg,
-  photos, onPhoto,
+  enabled, onToggle, kg, onKg, photos, onPhoto,
 }: {
   enabled: boolean; onToggle: () => void;
-  wholeKg: string; onWholeKg: (v: string) => void;
-  mainKg: string; onMainKg: (v: string) => void;
-  scrapKg: string; onScrapKg: (v: string) => void;
-  skinKg: string; onSkinKg: (v: string) => void;
+  kg: Record<SalmonBox, string>; onKg: (box: SalmonBox, v: string) => void;
   photos: (File | null)[]; onPhoto: (index: number, f: File | null) => void;
 }) {
-  const PHOTO_SLOTS = ["Whole Salmon", "Scrap", "Skin", "Main Portion", "Extra"];
-  const photoInputRefs = [
-    useRef<HTMLInputElement>(null),
-    useRef<HTMLInputElement>(null),
-    useRef<HTMLInputElement>(null),
-    useRef<HTMLInputElement>(null),
-    useRef<HTMLInputElement>(null),
-  ];
-  const whole = parseFloat(wholeKg) || 0;
-  const mainPct  = whole > 0 ? Math.round((parseFloat(mainKg)  || 0) / whole * 10000) / 100 : 0;
-  const scrapPct = whole > 0 ? Math.round((parseFloat(scrapKg) || 0) / whole * 10000) / 100 : 0;
-  const skinPct  = whole > 0 ? Math.round((parseFloat(skinKg)  || 0) / whole * 10000) / 100 : 0;
+  const photoInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const num = (b: SalmonBox) => parseFloat(kg[b]) || 0;
+  const whole = num("total");
+  const pctOf = (b: SalmonBox) => (whole > 0 ? Math.round(num(b) / whole * 10000) / 100 : 0);
+  const mainPct = pctOf("main"), skinPct = pctOf("skin");
+  const accounted = num("main") + num("skin") + num("belly") + num("disposal");
+  const gap = Math.round((whole - accounted) * 100) / 100;
 
-  const mainStyle  = pctColor(mainPct,  67.5, 67.5, 2.5);
-  const scrapStyle = pctColor(scrapPct, null, 10,   2.5);
-  const skinStyle  = pctColor(skinPct,  null, 22.5, 2.5);
-
-  const hasAlert = whole > 0 && (
-    mainPct < 65.0 || mainPct > 70.0 || scrapPct > 12.5 || skinPct > 25.0
-  );
+  const hasAlert = whole > 0 && (mainPct < 65.0 || mainPct > 70.0 || skinPct > 25.0);
 
   return (
     <div className={`${GLASS_CARD} p-4 sm:p-6`}>
@@ -576,38 +582,23 @@ function SalmonPortioningSection({
       {enabled && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className={`${T_LABEL} block mb-1`}>Whole Salmon (kg)</label>
-              <p className="text-xs text-zinc-500 mb-1.5">100% reference</p>
-              <input type="number" step="0.01" min="0" className={`${INPUT_CLASS} py-3 text-base`}
-                value={wholeKg} onChange={(e) => onWholeKg(e.target.value)} placeholder="e.g. 5.20" />
-            </div>
-            <div>
-              <label className={`${T_LABEL} block mb-1`}>Main Portion (kg)</label>
-              <p className="text-xs text-zinc-500 mb-1.5">Par ≥67.5% &nbsp;|&nbsp; Alert if &lt;65% or &gt;70%</p>
-              <input type="number" step="0.01" min="0" className={`${INPUT_CLASS} py-3 text-base`}
-                value={mainKg} onChange={(e) => onMainKg(e.target.value)} placeholder="e.g. 3.60" />
-            </div>
-            <div>
-              <label className={`${T_LABEL} block mb-1`}>Scrap — Decoration / Gunkan / Hosomaki (kg)</label>
-              <p className="text-xs text-zinc-500 mb-1.5">Par ≤10% &nbsp;|&nbsp; Alert if &gt;12.5%</p>
-              <input type="number" step="0.01" min="0" className={`${INPUT_CLASS} py-3 text-base`}
-                value={scrapKg} onChange={(e) => onScrapKg(e.target.value)} placeholder="e.g. 0.50" />
-            </div>
-            <div>
-              <label className={`${T_LABEL} block mb-1`}>Salmon Skin (kg)</label>
-              <p className="text-xs text-zinc-500 mb-1.5">Par ≤22.5% &nbsp;|&nbsp; Alert if &gt;25%</p>
-              <input type="number" step="0.01" min="0" className={`${INPUT_CLASS} py-3 text-base`}
-                value={skinKg} onChange={(e) => onSkinKg(e.target.value)} placeholder="e.g. 1.10" />
-            </div>
+            {SALMON_BOXES.map((b) => (
+              <div key={b.key}>
+                <label htmlFor={`salmon-${b.key}`} className={`${T_LABEL} block mb-1`}>{b.label} (kg)</label>
+                <p className="text-xs text-zinc-500 mb-1.5">{b.hint}</p>
+                <input id={`salmon-${b.key}`} type="number" step="0.01" min="0" className={`${INPUT_CLASS} py-3 text-base`}
+                  value={kg[b.key]} onChange={(e) => onKg(b.key, e.target.value)} placeholder={b.placeholder} />
+              </div>
+            ))}
           </div>
 
           {whole > 0 && (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
-                { label: "Main Portion", pct: mainPct, style: mainStyle },
-                { label: "Scrap",        pct: scrapPct, style: scrapStyle },
-                { label: "Salmon Skin",  pct: skinPct,  style: skinStyle },
+                { label: "Main Portion", pct: mainPct, style: pctColor(mainPct, 67.5, 67.5, 2.5) },
+                { label: "Salmon Skin", pct: skinPct, style: pctColor(skinPct, null, 22.5, 2.5) },
+                { label: "Belly / Tail Meat", pct: pctOf("belly"), style: NEUTRAL },
+                { label: "Scrap / Disposal", pct: pctOf("disposal"), style: NEUTRAL },
               ].map(({ label, pct, style }) => (
                 <div key={label} className={`rounded-xl border p-2.5 text-center ${style.bg}`}>
                   <p className="text-xs text-zinc-400 mb-0.5">{label}</p>
@@ -615,6 +606,14 @@ function SalmonPortioningSection({
                 </div>
               ))}
             </div>
+          )}
+
+          {whole > 0 && accounted > 0 && Math.abs(gap) >= 0.01 && (
+            <p data-testid="salmon-gap" className={`text-xs ${gap < 0 ? "text-red-300" : "text-zinc-400"}`}>
+              {gap < 0
+                ? `The parts add up to ${accounted.toFixed(2)} kg — ${(-gap).toFixed(2)} kg more than the Total Weight. Check the weights.`
+                : `The parts add up to ${accounted.toFixed(2)} kg of ${whole.toFixed(2)} kg — ${gap.toFixed(2)} kg not in any box.`}
+            </p>
           )}
 
           {hasAlert && (
@@ -625,19 +624,21 @@ function SalmonPortioningSection({
 
           <div>
             <label className={`${T_LABEL} block mb-1.5`}>
-              Photos <span className="text-zinc-500 font-normal">(up to 5 — Whole Salmon, Scrap, Skin, Main Portion required)</span>
+              Photos <span className="text-zinc-500 font-normal">(one for each box — Extra is optional)</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {PHOTO_SLOTS.map((slotLabel, idx) => {
+              {SALMON_PHOTO_SLOTS.map((slotLabel, idx) => {
                 const file = photos[idx] ?? null;
+                const extra = slotLabel === SALMON_EXTRA;
                 return (
                   <div key={slotLabel} className={`rounded-xl border p-3 ${file ? "border-emerald-500/40 bg-emerald-500/5" : "border-white/10 bg-white/2"}`}>
                     <input
-                      ref={photoInputRefs[idx]}
+                      ref={(el) => { photoInputRefs.current[idx] = el; }}
                       type="file"
                       accept="image/*"
                       capture="environment"
                       className="hidden"
+                      aria-label={`${slotLabel} photo`}
                       onChange={(e) => {
                         onPhoto(idx, e.target.files?.[0] ?? null);
                         e.target.value = "";
@@ -648,16 +649,16 @@ function SalmonPortioningSection({
                       <div className="space-y-1.5">
                         <p className="text-xs text-emerald-400 break-all leading-snug">{file.name}</p>
                         <div className="flex gap-2">
-                          <button type="button" onClick={() => photoInputRefs[idx].current?.click()}
+                          <button type="button" onClick={() => photoInputRefs.current[idx]?.click()}
                             className="text-xs text-zinc-400 hover:text-white transition-colors">Change</button>
                           <button type="button" onClick={() => onPhoto(idx, null)}
                             className="text-xs text-red-400 hover:text-red-300 transition-colors">Remove</button>
                         </div>
                       </div>
                     ) : (
-                      <button type="button" onClick={() => photoInputRefs[idx].current?.click()}
+                      <button type="button" onClick={() => photoInputRefs.current[idx]?.click()}
                         className={`${SMALL_BUTTON} w-full justify-center text-xs py-1.5`}>
-                        {idx < 4 ? "Take / Upload" : "Add Extra"}
+                        {extra ? "Add Extra" : "Take / Upload"}
                       </button>
                     )}
                   </div>
@@ -747,9 +748,10 @@ function PastReports({ city, branchCode, isAdmin }: { city: City; branchCode: Br
                 {r.salmon_yield && (() => {
                   const sy = r.salmon_yield;
                   const mainPct = sy.whole_weight_g > 0 ? sy.main_portion_g / sy.whole_weight_g * 100 : 0;
+                  const oldForm = sy.disposal_g == null;
                   const alert = sy.whole_weight_g > 0 && (
                     mainPct < 65 || mainPct > 70 ||
-                    sy.scrap_g / sy.whole_weight_g * 100 > 12.5 ||
+                    (oldForm && sy.scrap_g / sy.whole_weight_g * 100 > 12.5) ||
                     sy.skin_g  / sy.whole_weight_g * 100 > 25
                   );
                   return (
@@ -776,30 +778,33 @@ function PastReports({ city, branchCode, isAdmin }: { city: City; branchCode: Br
                   {r.salmon_yield && (() => {
                     const sy = r.salmon_yield;
                     const w = sy.whole_weight_g;
-                    const mainPct  = w > 0 ? (sy.main_portion_g / w * 100).toFixed(1) : "—";
-                    const scrapPct = w > 0 ? (sy.scrap_g        / w * 100).toFixed(1) : "—";
-                    const skinPct  = w > 0 ? (sy.skin_g         / w * 100).toFixed(1) : "—";
+                    const pct = (g: number) => (w > 0 ? (g / w * 100).toFixed(1) : "—");
+                    const oldForm = sy.disposal_g == null;
+                    const parts: [string, number][] = oldForm
+                      ? [["Main", sy.main_portion_g], ["Scrap", sy.scrap_g], ["Skin", sy.skin_g]]
+                      : [["Main", sy.main_portion_g], ["Skin", sy.skin_g],
+                         ["Belly / Tail", sy.belly_g ?? 0], ["Scrap / Disposal", sy.disposal_g ?? 0]];
                     return (
                     <div className="rounded-xl border border-white/10 bg-white/3 p-3">
                       <div className="flex items-center gap-2 mb-2">
                         <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Salmon Yield</span>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-zinc-300 mb-2">
-                        <div><span className="text-zinc-500">Whole: </span>{w}g</div>
-                        <div><span className="text-zinc-500">Main: </span>{sy.main_portion_g}g <span className="text-zinc-500">({mainPct}%)</span></div>
-                        <div><span className="text-zinc-500">Scrap: </span>{sy.scrap_g}g <span className="text-zinc-500">({scrapPct}%)</span></div>
-                        <div><span className="text-zinc-500">Skin: </span>{sy.skin_g}g <span className="text-zinc-500">({skinPct}%)</span></div>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs text-zinc-300 mb-2">
+                        <div><span className="text-zinc-500">{oldForm ? "Whole" : "Total"}: </span>{w}g</div>
+                        {parts.map(([label, g]) => (
+                          <div key={label}><span className="text-zinc-500">{label}: </span>{g}g <span className="text-zinc-500">({pct(g)}%)</span></div>
+                        ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-3">
                         {(() => {
                           const urls: string[] = Array.isArray(r.salmon_yield.photo_urls) && r.salmon_yield.photo_urls.length > 0
                             ? r.salmon_yield.photo_urls
                             : r.salmon_yield.photo_url ? [r.salmon_yield.photo_url] : [];
-                          const labels = ["Whole Salmon", "Scrap", "Skin", "Main Portion", "Extra"];
+                          const saved = r.salmon_yield.photo_labels ?? [];
                           return urls.map((url, i) => (
                             <a key={i} href={url} target="_blank" rel="noopener noreferrer"
                               className="text-xs text-violet-400 hover:text-violet-300 transition-colors">
-                              {labels[i] ?? `Photo ${i + 1}`}
+                              {saved[i] || `Photo ${i + 1}`}
                             </a>
                           ));
                         })()}
@@ -1125,11 +1130,8 @@ export default function BackupReportPage() {
 
   // Salmon portioning
   const [salmonEnabled, setSalmonEnabled] = useState(false);
-  const [salmonWholeKg, setSalmonWholeKg] = useState("");
-  const [salmonMainKg, setSalmonMainKg] = useState("");
-  const [salmonScrapKg, setSalmonScrapKg] = useState("");
-  const [salmonSkinKg, setSalmonSkinKg] = useState("");
-  const [salmonPhotos, setSalmonPhotos] = useState<(File | null)[]>([null, null, null, null, null]);
+  const [salmonKg, setSalmonKg] = useState<Record<SalmonBox, string>>(emptySalmonKg);
+  const [salmonPhotos, setSalmonPhotos] = useState<(File | null)[]>(emptySalmonPhotos);
 
   useEffect(() => {
     const branches = BRANCHES[city];
@@ -1175,11 +1177,8 @@ export default function BackupReportPage() {
     setSubmitSuccess("");
     setSubmitError("");
     setSalmonEnabled(false);
-    setSalmonWholeKg("");
-    setSalmonMainKg("");
-    setSalmonScrapKg("");
-    setSalmonSkinKg("");
-    setSalmonPhotos([null, null, null, null, null]);
+    setSalmonKg(emptySalmonKg());
+    setSalmonPhotos(emptySalmonPhotos());
   }, []);
 
   const handleSubmit = async () => {
@@ -1241,7 +1240,7 @@ export default function BackupReportPage() {
       return;
     }
 
-    const hasSalmon = salmonEnabled && parseFloat(salmonWholeKg) > 0;
+    const hasSalmon = salmonEnabled && parseFloat(salmonKg.total) > 0;
     if (lines.length === 0 && !hasSalmon) {
       setSubmitError("No items entered. Please fill in at least one quantity, or complete the Salmon Portioning section.");
       return;
@@ -1250,10 +1249,11 @@ export default function BackupReportPage() {
     const salmonPayload =
       hasSalmon
         ? {
-            whole_weight_g: Math.round(parseFloat(salmonWholeKg) * 1000),
-            main_portion_g: Math.round(parseFloat(salmonMainKg)  * 1000),
-            scrap_g:        Math.round(parseFloat(salmonScrapKg) * 1000),
-            skin_g:         Math.round(parseFloat(salmonSkinKg)  * 1000),
+            whole_weight_g: Math.round((parseFloat(salmonKg.total)    || 0) * 1000),
+            main_portion_g: Math.round((parseFloat(salmonKg.main)     || 0) * 1000),
+            skin_g:         Math.round((parseFloat(salmonKg.skin)     || 0) * 1000),
+            belly_g:        Math.round((parseFloat(salmonKg.belly)    || 0) * 1000),
+            disposal_g:     Math.round((parseFloat(salmonKg.disposal) || 0) * 1000),
           }
         : null;
 
@@ -1280,12 +1280,13 @@ export default function BackupReportPage() {
       // and read the response, because a 422 does not throw.
       let photosFailed = 0;
       if (result.salmon_yield_id && salmonPhotos.some(Boolean)) {
-        for (const photo of salmonPhotos) {
+        for (const [idx, photo] of salmonPhotos.entries()) {
           if (!photo) continue;
           try {
             const fd = new FormData();
             fd.append("photo", await prepareUpload(photo));
-            const res = await fetch(`/api/admin/backup/salmon-photo/${result.salmon_yield_id}?city=${city}`, {
+            const label = encodeURIComponent(SALMON_PHOTO_SLOTS[idx] ?? "");
+            const res = await fetch(`/api/admin/backup/salmon-photo/${result.salmon_yield_id}?city=${city}&label=${label}`, {
               method: "POST",
               headers: { ...(getUploadHeaders(auth) ?? {}) },
               body: fd,
@@ -1304,11 +1305,8 @@ export default function BackupReportPage() {
       setFreeLines([]);
       setHeaderNotes("");
       setSalmonEnabled(false);
-      setSalmonWholeKg("");
-      setSalmonMainKg("");
-      setSalmonScrapKg("");
-      setSalmonSkinKg("");
-      setSalmonPhotos([null, null, null, null, null]);
+      setSalmonKg(emptySalmonKg());
+      setSalmonPhotos(emptySalmonPhotos());
     } catch (e: unknown) {
       setSubmitError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1504,14 +1502,8 @@ export default function BackupReportPage() {
           <SalmonPortioningSection
             enabled={salmonEnabled}
             onToggle={() => setSalmonEnabled((v) => !v)}
-            wholeKg={salmonWholeKg}
-            onWholeKg={setSalmonWholeKg}
-            mainKg={salmonMainKg}
-            onMainKg={setSalmonMainKg}
-            scrapKg={salmonScrapKg}
-            onScrapKg={setSalmonScrapKg}
-            skinKg={salmonSkinKg}
-            onSkinKg={setSalmonSkinKg}
+            kg={salmonKg}
+            onKg={(box, v) => setSalmonKg((prev) => ({ ...prev, [box]: v }))}
             photos={salmonPhotos}
             onPhoto={(idx, f) => setSalmonPhotos((prev) => { const next = [...prev]; next[idx] = f; return next; })}
           />

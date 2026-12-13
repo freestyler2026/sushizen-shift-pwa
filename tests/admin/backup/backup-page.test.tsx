@@ -923,6 +923,48 @@ describe("/admin/backup — salmon photos", () => {
     expect(photoCall.opts?.body).toBeInstanceOf(FormData);
   });
 
+  // yuejim, 2026-12-13: Total Weight, Main Portion, Salmon Skin, Salmon Belly /
+  // Tail Meat, Scrap / Disposal -- each with its own photo.
+  it("weighs the five boxes and names the photo it sends", async () => {
+    const calls: { url: string; opts?: RequestInit }[] = [];
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      calls.push({ url: String(url), opts });
+      if (String(url).includes("/backup/salmon-photo/")) {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("{}"),
+          json: () => Promise.resolve({ ok: true }) } as Response);
+      }
+      if (String(url).includes("/backup/reports") && opts?.method !== "POST") {
+        return Promise.resolve(fetchOk(EMPTY_REPORTS)) as ReturnType<typeof fetch>;
+      }
+      if (opts?.method === "POST") {
+        return Promise.resolve(fetchOk({ report_id: 12, status: "ok", salmon_yield_id: 900 })) as ReturnType<typeof fetch>;
+      }
+      return Promise.resolve(fetchOk({})) as ReturnType<typeof fetch>;
+    });
+    render(React.createElement((await import("@/app/admin/backup/page")).default));
+    await waitFor(() => screen.getByText("Backup Report"));
+    fireEvent.click(screen.getByLabelText(/Done today/i, { selector: "input" }));
+
+    for (const [label, v] of [["Total Weight (kg)", "10"], ["Main Portion (kg)", "6.8"], ["Salmon Skin (kg)", "2"],
+                              ["Salmon Belly / Tail Meat (kg)", "0.7"], ["Scrap / Disposal (kg)", "0.4"]]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: v } });
+    }
+    expect(screen.queryByText(/Decoration \/ Gunkan \/ Hosomaki/)).toBeNull();
+    expect(screen.getByTestId("salmon-gap")).toHaveTextContent("9.90 kg of 10.00 kg — 0.10 kg not in any box");
+
+    const file = new File(["x"], "belly.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByLabelText("Salmon Belly / Tail Meat photo"), { target: { files: [file] } });
+    fireEvent.click(screen.getByText("Submit Report"));
+
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/backup/salmon-photo/900"))).toBe(true));
+    const post = calls.find((c) => c.opts?.method === "POST" && c.url.includes("/backup/report"))!;
+    expect(JSON.parse(String(post.opts!.body)).salmon_yield).toEqual({
+      whole_weight_g: 10000, main_portion_g: 6800, skin_g: 2000, belly_g: 700, disposal_g: 400,
+    });
+    const photo = calls.find((c) => c.url.includes("/backup/salmon-photo/"))!;
+    expect(photo.url).toContain("label=Salmon%20Belly%20%2F%20Tail%20Meat");
+  });
+
   it("says so when the photo does not upload, instead of reporting a clean submit", async () => {
     await submitWithPhoto({ ok: false, status: 422 });
     await waitFor(() =>

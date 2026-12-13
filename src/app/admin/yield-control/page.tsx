@@ -30,8 +30,12 @@ interface YieldSummaryRow {
   branch_code: string;
   record_count: number;
   avg_main_pct: number;
-  avg_scrap_pct: number;
+  /** Old form only (before 2026-12-13); null once a branch has none in range. */
+  avg_scrap_pct: number | null;
   avg_skin_pct: number;
+  /** The form since 2026-12-13 (yuejim); null when none in range. */
+  avg_belly_pct?: number | null;
+  avg_disposal_pct?: number | null;
   total_whole_kg: number;
   last_date: string;
   low_main_count: number;
@@ -49,6 +53,9 @@ interface YieldRecord {
   main_portion_g: number;
   scrap_g: number;
   skin_g: number;
+  belly_g?: number | null;
+  disposal_g?: number | null;
+  photo_labels?: string[];
   waste_g: number;
   waste_pct: number;
   photo_url: string;
@@ -86,6 +93,8 @@ function mainPctColor(pct: number): string {
   if (pct < 67.5) return "text-yellow-400";
   return "text-emerald-400";
 }
+
+const pctOrDash = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(1)}%`);
 
 function scrapPctColor(pct: number): string {
   if (pct > 12.5) return "text-red-400";
@@ -129,8 +138,10 @@ function SummaryTable({
             <th className="text-left py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Branch</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Records</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Avg Main%</th>
-            <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Avg Scrap%</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Avg Skin%</th>
+            <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Avg Belly / Tail%</th>
+            <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Avg Scrap / Disposal%</th>
+            <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400" title="Scrap — Decoration / Gunkan / Hosomaki, on the form before 13 Dec 2026">Avg Old Scrap%</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Total Whole</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Alerts</th>
             <th className="text-right py-2 px-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Last Date</th>
@@ -154,11 +165,13 @@ function SummaryTable({
                     {(r.avg_main_pct ?? 0).toFixed(1)}%
                   </span>
                 </td>
-                <td className={`${TABLE_CELL} text-right font-mono ${scrapPctColor(r.avg_scrap_pct ?? 0)}`}>
-                  {(r.avg_scrap_pct ?? 0).toFixed(1)}%
-                </td>
                 <td className={`${TABLE_CELL} text-right font-mono ${skinPctColor(r.avg_skin_pct ?? 0)}`}>
                   {(r.avg_skin_pct ?? 0).toFixed(1)}%
+                </td>
+                <td className={`${TABLE_CELL} text-right font-mono text-zinc-300`}>{pctOrDash(r.avg_belly_pct)}</td>
+                <td className={`${TABLE_CELL} text-right font-mono text-zinc-300`}>{pctOrDash(r.avg_disposal_pct)}</td>
+                <td className={`${TABLE_CELL} text-right font-mono ${r.avg_scrap_pct == null ? "text-zinc-600" : scrapPctColor(r.avg_scrap_pct)}`}>
+                  {pctOrDash(r.avg_scrap_pct)}
                 </td>
                 <td className={`${TABLE_CELL} text-right font-mono text-zinc-400`}>{(r.total_whole_kg ?? 0).toFixed(3)} kg</td>
                 <td className={`${TABLE_CELL} text-right`}>
@@ -194,7 +207,9 @@ function RecordsList({ records, branchFilter }: { records: YieldRecord[]; branch
         const mainPct = whole > 0 ? r.main_portion_g / whole * 100 : 0;
         const scrapPct = whole > 0 ? r.scrap_g / whole * 100 : 0;
         const skinPct = whole > 0 ? r.skin_g / whole * 100 : 0;
-        const hasAlert = mainPct < 65 || mainPct > 70 || scrapPct > 12.5 || skinPct > 25;
+        const oldForm = r.disposal_g == null;
+        const pctOf = (g: number) => (whole > 0 ? g / whole * 100 : 0);
+        const hasAlert = mainPct < 65 || mainPct > 70 || (oldForm && scrapPct > 12.5) || skinPct > 25;
         return (
           <div
             key={r.id}
@@ -213,11 +228,18 @@ function RecordsList({ records, branchFilter }: { records: YieldRecord[]; branch
                 Main {mainPct.toFixed(1)}%
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-zinc-300">
-              <div><span className="text-zinc-500">Whole: </span>{whole}g</div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs text-zinc-300">
+              <div><span className="text-zinc-500">{oldForm ? "Whole" : "Total"}: </span>{whole}g</div>
               <div><span className={`font-semibold ${mainPctColor(mainPct)}`}>Main: {r.main_portion_g}g ({mainPct.toFixed(1)}%)</span></div>
-              <div><span className={`font-semibold ${scrapPctColor(scrapPct)}`}>Scrap: {r.scrap_g}g ({scrapPct.toFixed(1)}%)</span></div>
               <div><span className={`font-semibold ${skinPctColor(skinPct)}`}>Skin: {r.skin_g}g ({skinPct.toFixed(1)}%)</span></div>
+              {oldForm ? (
+                <div><span className={`font-semibold ${scrapPctColor(scrapPct)}`}>Scrap: {r.scrap_g}g ({scrapPct.toFixed(1)}%)</span></div>
+              ) : (
+                <>
+                  <div><span className="text-zinc-500">Belly / Tail: </span>{r.belly_g ?? 0}g ({pctOf(r.belly_g ?? 0).toFixed(1)}%)</div>
+                  <div><span className="text-zinc-500">Scrap / Disposal: </span>{r.disposal_g ?? 0}g ({pctOf(r.disposal_g ?? 0).toFixed(1)}%)</div>
+                </>
+              )}
             </div>
             {(r.photo_url || (r.photo_urls?.length > 0) || r.ai_score !== null) && (
               <div className="flex flex-wrap items-center gap-3 mt-2">
@@ -225,11 +247,11 @@ function RecordsList({ records, branchFilter }: { records: YieldRecord[]; branch
                   const urls = Array.isArray(r.photo_urls) && r.photo_urls.length > 0
                     ? r.photo_urls
                     : r.photo_url ? [r.photo_url] : [];
-                  const labels = ["Whole Salmon", "Scrap", "Skin", "Main Portion", "Extra"];
+                  const saved = r.photo_labels ?? [];
                   return urls.map((url, i) => (
                     <a key={i} href={url} target="_blank" rel="noopener noreferrer"
                       className="text-xs text-violet-400 hover:text-violet-300 transition-colors">
-                      {labels[i] ?? `Photo ${i + 1}`}
+                      {saved[i] || `Photo ${i + 1}`}
                     </a>
                   ));
                 })()}

@@ -105,6 +105,13 @@ function serve(items: unknown[]) {
 describe("Morning Review — salmon yield", () => {
   beforeEach(() => { mockFetch.mockReset(); });
 
+  it("a report on the form since 13 Dec shows belly / tail and scrap / disposal, not the old scrap", async () => {
+    serve([{ ...YIELD_ITEM, payload: { ...YIELD_ITEM.payload, scrap_pct: 0, belly_pct: 7.2, disposal_pct: 3.1 } }]);
+    render(<ReviewPage />);
+    expect(await screen.findByText(/skin 24.1% · belly \/ tail 7.2% · scrap \/ disposal 3.1%/)).toBeInTheDocument();
+    expect(screen.queryByText(/scrap 0%/)).toBeNull();
+  });
+
   it("shows the yield, the band, and the whole cut", async () => {
     serve([YIELD_ITEM]);
     render(<ReviewPage />);
@@ -113,7 +120,7 @@ describe("Morning Review — salmon yield", () => {
     expect(screen.getByText(/scrap 9.8% · skin 24.1%/)).toBeInTheDocument();
     // Four branches file twice in a day, on four different shifts.
     expect(screen.getByText(/closing · Rowena/)).toBeInTheDocument();
-    expect(screen.getByText(/Main portion 65–70% · scrap up to 12.5% · skin up to 25%/)).toBeInTheDocument();
+    expect(screen.getByText(/Main portion 65–70% · skin up to 25%, as printed on the report form. Reports on the form before 13 Dec also: scrap up to 12.5%/)).toBeInTheDocument();
   });
 
   it("offers Yusuke's six categories and six action plans", async () => {

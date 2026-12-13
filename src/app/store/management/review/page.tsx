@@ -824,8 +824,8 @@ export default function MorningReviewPage() {
           </p>
           <p className={`${T_CAPTION} mb-2`}>
             Main portion {review.options.salmon_band.min}–{review.options.salmon_band.max}% ·
-            scrap up to {review.options.salmon_band.scrap_max}% ·
             skin up to {review.options.salmon_band.skin_max}%, as printed on the report form.
+            Reports on the form before 13 Dec also: scrap up to {review.options.salmon_band.scrap_max}%.
           </p>
           <div className="flex flex-col gap-2">
             {salmon.map((it) => {
@@ -863,8 +863,15 @@ export default function MorningReviewPage() {
                     )}
                     <span className={T_CAPTION}>
                       main {Number(it.payload.main_g ?? 0)}g of {Number(it.payload.whole_g ?? 0)}g ({pct}%)
-                      {" · "}scrap {Number(it.payload.scrap_pct ?? 0)}%
-                      {" · "}skin {Number(it.payload.skin_pct ?? 0)}%
+                      {it.payload.disposal_pct == null ? (
+                        <>{" · "}scrap {Number(it.payload.scrap_pct ?? 0)}%
+                          {" · "}skin {Number(it.payload.skin_pct ?? 0)}%</>
+                      ) : (
+                        // The form since 2026-12-13 (yuejim): no Scrap box, two new ones.
+                        <>{" · "}skin {Number(it.payload.skin_pct ?? 0)}%
+                          {" · "}belly / tail {Number(it.payload.belly_pct ?? 0)}%
+                          {" · "}scrap / disposal {Number(it.payload.disposal_pct ?? 0)}%</>
+                      )}
                     </span>
                     {/* Four branches file more than one a day, on four
                         different shifts. Without it two cards for the same
