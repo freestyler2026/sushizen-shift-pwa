@@ -12,6 +12,7 @@
  * rejected -- the system cannot tell the two apart, so a person decides.
  */
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { money } from "@/lib/currency";
 
 interface Candidate {
@@ -208,8 +209,10 @@ function ComparePhotos({ thisId, thisFile, other, city, authHeaders, busy, onAtt
       ? `In the Supplier Invoice Hub as ${other.in_hub.invoice_no}${other.in_hub.grand_total != null ? ` (${money(city, other.in_hub.grand_total)})` : ""}, read from this photo`
       : "",
   ];
-  return (
-    <div className="fixed inset-0 z-[60] flex flex-col bg-black/85 p-3 backdrop-blur-sm" role="dialog" aria-label="Compare photos"
+  // On document.body: inside the Inbox modal (z-50, its own stacking context)
+  // the desktop sidebar (z-60) covered the left photo, whatever z this had.
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black/90 p-3 backdrop-blur-sm" role="dialog" aria-label="Compare photos"
          data-testid="compare-photos">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
         <p>
@@ -233,6 +236,7 @@ function ComparePhotos({ thisId, thisFile, other, city, authHeaders, busy, onAtt
         <PhotoPane id={thisId} title={`This photo (row #${thisId})`} lines={thisFile ? [`File ${thisFile}`] : []} authHeaders={authHeaders} />
         <PhotoPane id={other.id} title={`Registered: row #${other.id}`} lines={registered} authHeaders={authHeaders} />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
