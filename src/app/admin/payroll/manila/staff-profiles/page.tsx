@@ -71,6 +71,8 @@ type StaffProfile = {
   solo_parent_until?: string | null;
   /** Not a Pag-IBIG member (a foreign national the fund does not cover). */
   pagibig_exempt?: boolean;
+  /** Managerial employee (Labor Code art. 82): no OT, night or holiday premium. */
+  is_managerial?: boolean;
   /** First cut-off this payroll pays them; earlier pay was settled outside. */
   os_pay_from?: string | null;
   /** Pay masked from everyone but HQ (computed in payroll as usual). */
@@ -125,6 +127,7 @@ type FormState = {
   os_pay_from: string;        // YYYY-MM-DD, the 11th or the 26th
   pay_hq_only: boolean;
   net_pay_agreed: boolean;
+  is_managerial: boolean;
 };
 
 function emptyForm(): FormState {
@@ -145,6 +148,7 @@ function emptyForm(): FormState {
     pagibig_voluntary: "",
     solo_parent_from: "", solo_parent_until: "",
     pagibig_exempt: false, os_pay_from: "", pay_hq_only: false, net_pay_agreed: false,
+    is_managerial: false,
   };
 }
 
@@ -189,6 +193,7 @@ function profileToForm(p: StaffProfile): FormState {
     os_pay_from: (p.os_pay_from ?? "").slice(0, 10),
     pay_hq_only: p.pay_hq_only ?? false,
     net_pay_agreed: p.net_pay_agreed ?? false,
+    is_managerial: p.is_managerial ?? false,
   };
 }
 
@@ -262,6 +267,7 @@ function ProfileModal({
         solo_parent_until:  form.solo_parent_from ? (form.solo_parent_until || null) : null,
         pagibig_exempt: form.pagibig_exempt,
         net_pay_agreed: form.net_pay_agreed,
+        is_managerial: form.is_managerial,
         os_pay_from: form.os_pay_from || null,
         // The server takes this from HQ only; anyone else's save leaves it as it is.
         pay_hq_only: form.pay_hq_only,
@@ -512,6 +518,18 @@ function ProfileModal({
                 <span className="mt-0.5 block text-xs text-slate-500">
                   For a foreign national the fund does not cover. Neither the employee nor the employer share is
                   deducted or remitted; SSS, PhilHealth and withholding tax stay as usual.
+                </span>
+              </label>
+            </div>
+            <div className="col-span-2 flex items-start gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-3">
+              <input id="is-managerial" type="checkbox" className="mt-1 h-4 w-4 accent-violet-500"
+                checked={form.is_managerial} disabled={!canEditSalary}
+                onChange={e => set("is_managerial", e.target.checked)} />
+              <label htmlFor="is-managerial">
+                <span className="text-sm text-slate-200">Managerial employee</span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  Hired as a manager (Labor Code art. 82). The monthly salary is the whole pay: no overtime, night
+                  differential or holiday / rest-day premium is added. Absences are still deducted.
                 </span>
               </label>
             </div>
@@ -1137,6 +1155,9 @@ export default function StaffProfilesPage() {
                             )}
                             {p.pay_hq_only && (
                               <span className="rounded-full border border-amber-500/30 bg-amber-900/20 px-1.5 py-0.5 text-[10px] text-amber-300">HQ-only pay</span>
+                            )}
+                            {p.is_managerial && (
+                              <span className="rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">Managerial</span>
                             )}
                             {p.pagibig_exempt && (
                               <span className="rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">No Pag-IBIG</span>
