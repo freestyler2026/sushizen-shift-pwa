@@ -5342,8 +5342,11 @@ export default function HRRecruitmentPage() {
             {(["active", "decide", "hired", "closed"] as Lane[]).map((k) => {
               // The decide count is what is left to do, so a decision taken a
               // moment ago comes off it even while its row is still on screen.
+              // With HR Today's filter on, the tab counts what the filter shows
+              // -- "269" beside a list HR Today called 26 read as a contradiction.
               const n = k === "decide"
-                ? lanes.decide.filter((a) => !justDecided[a.id]).length
+                ? lanes.decide.filter((a) => !justDecided[a.id]
+                    && (!decideStage || a.status === "interviewed" || a.status === "approval")).length
                 : lanes[k].length;
               const urgent = k === "decide" && n > 0;
               return (
@@ -5417,7 +5420,9 @@ export default function HRRecruitmentPage() {
                 <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 text-xs" data-testid="decide-tools">
                   {decideStage && (
                     <span className="flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-violet-100">
-                      Interviewed only — as counted on HR Today
+                      Interviewed only — {lanes.decide.filter((a) => !justDecided[a.id]
+                        && (a.status === "interviewed" || a.status === "approval")).length} of{" "}
+                      {lanes.decide.filter((a) => !justDecided[a.id]).length} waiting, as counted on HR Today
                       <button type="button" className="text-violet-300 hover:text-white" onClick={() => setDecideStage("")}
                         aria-label="Show everybody waiting">✕</button>
                     </span>

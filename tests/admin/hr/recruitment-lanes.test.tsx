@@ -518,7 +518,9 @@ describe("arriving from HR Today (yuejim, 2026-12-14)", () => {
     // The chip can show before the applicants arrive: wait for a person first.
     expect((await screen.findAllByText("Said No To", {}, { timeout: 5000 })).length).toBeGreaterThan(0);
     const tools = screen.getByTestId("decide-tools");
-    expect(tools.textContent).toMatch(/Interviewed only — as counted on HR Today/);
+    expect(tools.textContent).toMatch(/Interviewed only — 4 of 5 waiting, as counted on HR Today/);
+    // The tab counts what the filter shows.
+    expect(within(screen.getByRole("button", { name: /Needs a decision/ })).getByText("4")).toBeTruthy();
     // Never Answered is waiting too, but at 'new': not what HR Today counted.
     expect(screen.queryByText("Never Answered")).toBeNull();
     fireEvent.click(within(tools).getByText("Close the 1 whose review says reject"));
