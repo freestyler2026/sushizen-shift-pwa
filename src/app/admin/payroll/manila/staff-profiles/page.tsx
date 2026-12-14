@@ -529,7 +529,8 @@ function ProfileModal({
                 <span className="text-sm text-slate-200">Managerial employee</span>
                 <span className="mt-0.5 block text-xs text-slate-500">
                   Hired as a manager (Labor Code art. 82). The monthly salary is the whole pay: no overtime, night
-                  differential or holiday / rest-day premium is added. Absences are still deducted.
+                  differential or holiday / rest-day premium is added, and late or undertime is not deducted.
+                  Absences are still deducted.
                 </span>
               </label>
             </div>
