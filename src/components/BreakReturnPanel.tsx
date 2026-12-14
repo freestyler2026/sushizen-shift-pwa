@@ -40,7 +40,12 @@ interface ReturnStatus {
   start_confirmed_by?: string | null;
   start_confirmed_at?: string | null;
   start_earlier_min?: number | null;
+  /** The server's clock when it answered. */
+  server_now?: string | null;
 }
+
+/** Never ask for a new code more often than this, whatever the clocks say. */
+const MIN_RENEW_MS = 30_000;
 
 const hm = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
@@ -67,6 +72,19 @@ export default function BreakReturnPanel({
   const [now, setNow] = useState(() => Date.now());
   const closedRef = useRef(false);
   const startWaitingRef = useRef(false);
+  // Server clock minus this phone's clock. Expiry times come from the server;
+  // a phone set two minutes fast saw every fresh code as about to run out and
+  // replaced it every second, so no scan could land (yuejim, 2026-12-14: Daisy).
+  const offsetRef = useRef(0);
+  const lastStartRenewRef = useRef(0);
+  const lastReturnRenewRef = useRef(0);
+  const accept = useCallback((j: ReturnStatus) => {
+    if (j.server_now) {
+      const t = new Date(j.server_now).getTime();
+      if (!Number.isNaN(t)) offsetRef.current = t - Date.now();
+    }
+    setSt(j);
+  }, []);
 
   const load = useCallback(async () => {
     const a = getAuth();
@@ -77,7 +95,7 @@ export default function BreakReturnPanel({
       });
       if (!res.ok) return;
       const j = (await res.json()) as ReturnStatus;
-      setSt(j);
+      accept(j);
       const waiting = !!j.on_break && !!j.start_qr && !j.start_confirmed_at;
       if (startWaitingRef.current && !waiting && j.start_confirmed_at && j.break_id === breakId) {
         onStartConfirmed?.(j.start_confirmed_by, j.start_earlier_min || 0);
@@ -88,7 +106,7 @@ export default function BreakReturnPanel({
         onClosed(j.approved_by);
       }
     } catch { /* the next poll tries again */ }
-  }, [breakId, onClosed, onStartConfirmed]);
+  }, [breakId, onClosed, onStartConfirmed, accept]);
 
   useEffect(() => { closedRef.current = false; void load(); }, [load, requestedAt]);
 
@@ -106,13 +124,15 @@ export default function BreakReturnPanel({
 
   useEffect(() => {
     if (!startPending || !st?.start_token_expires_at) return;
-    const left = new Date(st.start_token_expires_at).getTime() - now;
+    const left = new Date(st.start_token_expires_at).getTime() - (now + offsetRef.current);
     if (left > 20_000) return;
+    if (Date.now() - lastStartRenewRef.current < MIN_RENEW_MS) return;
     const a = getAuth();
     if (!a) return;
+    lastStartRenewRef.current = Date.now();
     void fetch("/api/attendance/break-start/token", {
       method: "POST", credentials: "same-origin", headers: getAuthHeaders(a),
-    }).then(async (r) => { if (r.ok) setSt((await r.json()) as ReturnStatus); }).catch(() => {});
+    }).then(async (r) => { if (r.ok) accept((await r.json()) as ReturnStatus); }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startPending, now]);
 
@@ -125,13 +145,15 @@ export default function BreakReturnPanel({
 
   useEffect(() => {
     if (!pending || !st?.token_expires_at) return;
-    const left = new Date(st.token_expires_at).getTime() - now;
+    const left = new Date(st.token_expires_at).getTime() - (now + offsetRef.current);
     if (left > 20_000) return;
+    if (Date.now() - lastReturnRenewRef.current < MIN_RENEW_MS) return;
     const a = getAuth();
     if (!a) return;
+    lastReturnRenewRef.current = Date.now();
     void fetch("/api/attendance/break-return/token", {
       method: "POST", credentials: "same-origin", headers: getAuthHeaders(a),
-    }).then(async (r) => { if (r.ok) setSt((await r.json()) as ReturnStatus); }).catch(() => {});
+    }).then(async (r) => { if (r.ok) accept((await r.json()) as ReturnStatus); }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, now]);
 
@@ -146,10 +168,11 @@ export default function BreakReturnPanel({
 
   const approvers = (st.approvers || []).filter((a) => a.staff_name !== getAuth()?.staffName);
   const grace = st.grace_min ?? 10;
+  const srvNow = now + offsetRef.current;
   const waitedMin = st.return_requested_at
-    ? Math.floor((now - new Date(st.return_requested_at).getTime()) / 60000) : 0;
+    ? Math.floor((srvNow - new Date(st.return_requested_at).getTime()) / 60000) : 0;
   const startWaitMin = st.start_pressed_at
-    ? Math.floor((now - new Date(st.start_pressed_at).getTime()) / 60000) : 0;
+    ? Math.floor((srvNow - new Date(st.start_pressed_at).getTime()) / 60000) : 0;
 
   const whoCan = approvers.length > 0 ? (
     <p className="text-[11px] text-zinc-400">Can confirm now: {approvers.map((a) => a.staff_name).join(", ")}</p>

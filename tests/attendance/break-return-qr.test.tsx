@@ -197,3 +197,43 @@ describe("Break start QR", () => {
     Object.defineProperty(navigator, "geolocation", { value: undefined, configurable: true });
   });
 });
+
+// yuejim, 2026-12-14: Daisy's start QR changed every second and no PIC could
+// scan it. Her phone's clock ran ahead of the server, so a code fresh for two
+// minutes looked already expired and was replaced on every tick.
+describe("A phone whose clock runs ahead", () => {
+  const renewals = () => mockFetch.mock.calls.filter((c) => String(c[0]).endsWith("/break-start/token")).length;
+  function fastPhone(serverNow: boolean) {
+    const server = Date.now() - 3 * 60000;          // the phone is three minutes ahead
+    let n = 0;
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).endsWith("/break-start/token")) n += 1;
+      return ok({
+        on_break: true, approval_required: false, break_id: "b1", start_qr: true,
+        start_pressed_at: new Date(server - 60000).toISOString(),
+        start_token: `STK${n}`, start_token_expires_at: new Date(server + 120000).toISOString(),
+        start_confirmed_at: null, approvers: [],
+        ...(serverNow ? { server_now: new Date(server).toISOString() } : {}),
+      });
+    });
+    authed = { staffName: "Daisy Staff", city: "manila" };
+    render(<BreakReturnPanel breakId="b1" busy={false} onRequest={vi.fn()} onClosed={vi.fn()}>{OLD}</BreakReturnPanel>);
+  }
+
+  it("keeps the same code: the expiry is measured on the server's clock", async () => {
+    fastPhone(true);
+    const img = (await screen.findByAltText("Break start QR code")) as HTMLImageElement;
+    const first = img.src;
+    await act(() => new Promise((r) => setTimeout(r, 2600)));
+    expect(renewals()).toBe(0);
+    expect((screen.getByAltText("Break start QR code") as HTMLImageElement).src).toBe(first);
+    expect(screen.getByText(/Break In pressed at/).textContent).not.toMatch(/not confirmed for/);
+  });
+
+  it("asks for a new code at most once in 30 seconds even without the server's clock", async () => {
+    fastPhone(false);
+    await screen.findByAltText("Break start QR code");
+    await act(() => new Promise((r) => setTimeout(r, 2600)));
+    expect(renewals()).toBeLessThanOrEqual(1);
+  });
+});
