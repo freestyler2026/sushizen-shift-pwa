@@ -11,6 +11,7 @@ import {
   CreditCard,
   FileText,
   Fingerprint,
+  Gift,
   Lock,
   Loader2,
   MessageCircle,
@@ -38,6 +39,7 @@ import {
 import { getAuth, getAuthHeaders, refreshAuthFromApi } from "@/lib/auth";
 import { API_BASE } from "@/lib/api";
 import { LATE_ABSENT_CODES, LATE_ABSENT_LABEL, splitLateAbsent } from "@/lib/manila-late-absent";
+import MyThirteenthMonth, { type ThirteenthStatement } from "@/components/MyThirteenthMonth";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -971,7 +973,7 @@ function LoanCard({ loan, currency }: { loan: Loan; currency: string }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-type Tab = "payslips" | "adjustments" | "loans" | "leave" | "inquiries";
+type Tab = "payslips" | "adjustments" | "loans" | "leave" | "thirteenth" | "inquiries";
 
 export default function MyPayPage() {
   const router = useRouter();
@@ -985,6 +987,7 @@ export default function MyPayPage() {
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [leaveReqs, setLeaveReqs] = useState<LeaveSalaryReq[]>([]);
+  const [thirteenth, setThirteenth] = useState<ThirteenthStatement | null>(null);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [selectedInquiry, setSelectedInquiry] = useState<InquiryThread | null>(null);
   const [showNewInquiry, setShowNewInquiry] = useState(false);
@@ -1097,6 +1100,10 @@ export default function MyPayPage() {
         const data = await doFetch(`/api/admin/payroll/my-pay/leave-salary?city=${c}`);
         if (tabLoadRef.current !== id) return;
         setLeaveReqs((data as { requests?: LeaveSalaryReq[] }).requests ?? []);
+      } else if (t === "thirteenth") {
+        const data = await doFetch(`/api/admin/payroll/my-pay/13th-month`);
+        if (tabLoadRef.current !== id) return;
+        setThirteenth(data as ThirteenthStatement);
       } else if (t === "inquiries") {
         const data = await doFetch(`/api/admin/payroll/my-pay/inquiries?city=${c}`);
         if (tabLoadRef.current !== id) return;
@@ -1130,6 +1137,8 @@ export default function MyPayPage() {
     setAdjustments([]);
     setLoans([]);
     setLeaveReqs([]);
+    setThirteenth(null);
+    if (c !== "manila" && tab === "thirteenth") setTab("payslips");
     setInquiries([]);
   };
 
@@ -1210,6 +1219,8 @@ export default function MyPayPage() {
     { key: "adjustments", label: "Adjustments", icon: <TrendingUp className="h-4 w-4" /> },
     { key: "loans", label: "Loans", icon: <CreditCard className="h-4 w-4" /> },
     { key: "leave", label: "Leave Advance", icon: <Wallet className="h-4 w-4" /> },
+    // Manila: PD 851. Dubai has no 13th month.
+    ...(city === "manila" ? [{ key: "thirteenth" as Tab, label: "13th Month", icon: <Gift className="h-4 w-4" /> }] : []),
     { key: "inquiries", label: "Inquiries", icon: <MessageCircle className="h-4 w-4" /> },
   ];
 
@@ -1520,6 +1531,9 @@ export default function MyPayPage() {
                 )}
               </div>
             )}
+
+            {/* ── 13th Month ── */}
+            {tab === "thirteenth" && !tabLoading && thirteenth && <MyThirteenthMonth data={thirteenth} />}
 
             {/* ── Inquiries ── */}
             {tab === "inquiries" && !tabLoading && (
