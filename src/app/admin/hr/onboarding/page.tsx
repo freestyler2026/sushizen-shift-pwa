@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   X,
@@ -43,7 +43,8 @@ import type { FuSummary } from "@/lib/onboarding-followup";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type OnboardingStatus = "in_progress" | "complete";
+// "left" (2026-12-14): closed because the person left; kept, not deleted.
+type OnboardingStatus = "in_progress" | "complete" | "left";
 type ItemStatus = "pending" | "submitted" | "verified" | "na";
 
 type OnboardingItem = {
@@ -85,6 +86,8 @@ type OnboardingRecord = {
   legal_outstanding?: number;
   days_since_start?: number | null;
   pending_count: number;
+  /** The checklist items still pending, by name (2026-12-14). */
+  pending_items?: string[];
   created_at: string;
   items?: OnboardingItem[];
   date_of_birth?: string | null;
@@ -137,6 +140,8 @@ function itemLabelClass(status: ItemStatus) {
 function onboardingBadge(status: OnboardingStatus) {
   if (status === "complete")
     return <span className={BADGE_SUCCESS}>Complete</span>;
+  if (status === "left")
+    return <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-zinc-400">Left the company</span>;
   return <span className={BADGE_INFO}>In Progress</span>;
 }
 
@@ -417,6 +422,7 @@ function DetailPanel({
   // Compute whether "Mark Complete" is eligible
   const canComplete =
     record.status !== "complete" &&
+    record.status !== "left" &&
     items.length > 0 &&
     items.every((it) => it.status === "submitted" || it.status === "verified" || it.status === "na");
 
@@ -825,6 +831,16 @@ function RecordCard({
         </p>
       )}
 
+      {/* Which ones are missing, not just how many: eight cards read "1 pending"
+          and every one was the same Property Deduction Authorization (2026-12-14). */}
+      {record.status !== "complete" && (record.pending_items?.length ?? 0) > 0 && (
+        <p className="mt-1.5 text-xs text-zinc-300" data-testid="pending-items">
+          <span className="text-zinc-500">Still missing: </span>
+          {record.pending_items!.slice(0, 3).join(", ")}
+          {record.pending_items!.length > 3 ? ` and ${record.pending_items!.length - 3} more` : ""}
+        </p>
+      )}
+
       {followup && (followup.overdue.length > 0 || followup.due_today.length > 0 || followup.next) && (
         <p className={`mt-1.5 rounded-lg px-2 py-1 text-xs font-medium ${followup.overdue.length ? "bg-red-500/10 text-red-300" : "bg-violet-500/10 text-violet-200"}`}
           data-testid="followup-badge">
@@ -833,6 +849,12 @@ function RecordCard({
             : followup.due_today.length
               ? `Follow-up due today: ${followup.due_today.join(", ")}`
               : `Next follow-up: ${followup.next!.label} · ${followup.next!.date}`}
+        </p>
+      )}
+      {followup && (followup.before_plan?.length ?? 0) > 0 && (
+        <p className="mt-1 text-[11px] text-zinc-500" data-testid="followup-before-plan-card">
+          {followup.before_plan!.length} check-in{followup.before_plan!.length === 1 ? "" : "s"} already past when
+          the plan was made — not counted as overdue
         </p>
       )}
 
@@ -962,6 +984,19 @@ export default function HrOnboardingPage() {
     if (allowed && (accessToken || hasSession)) void loadRecords();
   }, [allowed, accessToken, hasSession, loadRecords]);
 
+  // HR Today links to one person: ?open=<onboarding id> (yuejim, 2026-12-14).
+  const openRequested = useRef<string | null>(
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("open") : null);
+  useEffect(() => {
+    const want = openRequested.current;
+    if (!want || records.length === 0) return;
+    const r = records.find((x) => x.id === want);
+    if (r) {
+      openRequested.current = null;
+      setSelectedRecord(r);
+    }
+  }, [records]);
+
   // ─── Handlers ─────────────────────────────────────────────────────────────
 
   const handleCreated = (record: OnboardingRecord) => {
@@ -1079,13 +1114,13 @@ export default function HrOnboardingPage() {
 
       {/* Status filter tabs */}
       <div className={`${TAB_CONTAINER} mb-6 w-fit`}>
-        {(["in_progress", "complete"] as OnboardingStatus[]).map((s) => (
+        {(["in_progress", "complete", "left"] as OnboardingStatus[]).map((s) => (
           <button
             key={s}
             onClick={() => setStatusFilter(s)}
             className={statusFilter === s ? TAB_ACTIVE : TAB_INACTIVE}
           >
-            {s === "in_progress" ? "In Progress" : "Complete"}
+            {s === "in_progress" ? "In Progress" : s === "complete" ? "Complete" : "Left"}
           </button>
         ))}
       </div>
@@ -1113,7 +1148,9 @@ export default function HrOnboardingPage() {
           <p className={T_BODY}>
             {statusFilter === "in_progress"
               ? "No onboarding in progress. Click \"Start Onboarding\" to add one."
-              : "No completed onboarding records."}
+              : statusFilter === "left"
+                ? "Nobody left during onboarding."
+                : "No completed onboarding records."}
           </p>
         </div>
       )}

@@ -6,7 +6,7 @@
 // were broken in the first version and neither of which an API test can see.
 import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
@@ -499,5 +499,49 @@ describe("the hires with no staff record", () => {
       .closest("tr")!;
     expect(within(row).getByText("Check spelling")).toBeTruthy();
     expect(within(row).queryByText("No staff record")).toBeNull();
+  });
+});
+
+describe("arriving from HR Today (yuejim, 2026-12-14)", () => {
+  // Put the address back even when a test fails, or the next one opens on the
+  // decide lane and fails for a reason of its own.
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  // "25 candidates are waiting on a decision" opened the Requests tab for HQ --
+  // hiring requests, not candidates -- and 12 of the 25 had a review saying
+  // reject that nobody had acted on.
+  it("opens Needs a decision with interviewed only, and closes the review rejects in one go", async () => {
+    window.history.replaceState({}, "", "/admin/hr/recruitment?view=pipeline&lane=decide&stage=interviewed");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const Page = (await import("@/app/admin/hr/recruitment/page")).default;
+    render(<Page />);
+    // The chip can show before the applicants arrive: wait for a person first.
+    expect((await screen.findAllByText("Said No To", {}, { timeout: 5000 })).length).toBeGreaterThan(0);
+    const tools = screen.getByTestId("decide-tools");
+    expect(tools.textContent).toMatch(/Interviewed only — as counted on HR Today/);
+    // Never Answered is waiting too, but at 'new': not what HR Today counted.
+    expect(screen.queryByText("Never Answered")).toBeNull();
+    fireEvent.click(within(tools).getByText("Close the 1 whose review says reject"));
+    await waitFor(() => {
+      const patch = mockFetch.mock.calls.find((c) => String(c[0]).endsWith("/api/admin/hr/applicants/a5")
+        && (c[1] as RequestInit)?.method === "PATCH");
+      expect(patch).toBeTruthy();
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toMatchObject({ status: "rejected", rejection_reason: "other" });
+    });
+    // "Approving Despite No" says reject too, but an offer approval is under way: left alone.
+    expect(mockFetch.mock.calls.some((c) => String(c[0]).endsWith("/applicants/a11"))).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("follows the server's answer while the card is at the status it was worked out for", async () => {
+    mockFetch.mockImplementation((u: string) => String(u).includes("/applicants?")
+      ? fetchOk({ applicants: APPLICANTS.map((a) => a.id === "a1"
+          ? { ...a, decide_reason: "review_hire", decide_for: "interviewed" } : a) })
+      : route(String(u)));
+    const Page = (await import("@/app/admin/hr/recruitment/page")).default;
+    render(<Page />);
+    await screen.findByText("Held Yesterday", {}, { timeout: 5000 });   // the board is in
+    const decide = screen.getByRole("button", { name: /Needs a decision/ });
+    expect(within(decide).getByText("6")).toBeTruthy();       // a1 now counted, as HR Today counts it
   });
 });

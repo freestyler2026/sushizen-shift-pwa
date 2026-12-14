@@ -31,9 +31,12 @@ export type HiringRequest = {
   via_request: boolean; approved_by: string | null; approved_at: string | null;
   approval_note: string | null; notes: string | null; created_at: string;
   candidates: number; interviewed: number; at_offer: number; hired: number; remaining: number;
+  close_reason?: string | null; close_note?: string | null; closed_by?: string | null;
 };
 type ListResponse = {
   can_request: boolean; can_approve: boolean; me: string; branches: string[];
+  /** HR Manager / HQ close an open request: filled, or no longer needed (2026-12-14). */
+  can_close?: boolean;
   reasons: Record<string, string>; requests: HiringRequest[];
 };
 
@@ -57,6 +60,7 @@ export default function HiringRequests({ onPending }: { onPending?: (n: number) 
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState("");
   const [rejecting, setRejecting] = useState<HiringRequest | null>(null);
+  const [closing, setClosing] = useState<HiringRequest | null>(null);
   const [showDone, setShowDone] = useState(false);
 
   const load = useCallback(async () => {
@@ -137,7 +141,16 @@ export default function HiringRequests({ onPending }: { onPending?: (n: number) 
 
       <Section title="HR is recruiting" icon={<Users className="h-4 w-4 text-sky-300" />} count={groups.open.length}
         empty="No open hiring requests.">
-        {groups.open.map((r) => <RequestRow key={r.id} r={r} />)}
+        {groups.open.map((r) => (
+          <RequestRow key={r.id} r={r}>
+            {/* Seven of nine open since June-August with nothing happening and no
+                way to close them (yuejim, 2026-12-14). */}
+            {data.can_close && (
+              <button type="button" onClick={() => setClosing(r)} data-testid={`close-req-${r.id}`}
+                className={`${SECONDARY_BUTTON} mt-3 text-xs`}>Close this request…</button>
+            )}
+          </RequestRow>
+        ))}
       </Section>
 
       {groups.done.length > 0 && (
@@ -161,6 +174,10 @@ export default function HiringRequests({ onPending }: { onPending?: (n: number) 
             setMsg(status === "open" ? "Sent to HR." : "Sent — waiting for HQ approval.");
             void load();
           }} />
+      )}
+      {closing && (
+        <CloseForm r={closing} onClose={() => setClosing(null)}
+          onDone={(label) => { setClosing(null); setMsg(`Closed — ${label}. Candidates already in the pipeline stay on the board.`); void load(); }} />
       )}
       {rejecting && (
         <DeclineForm r={rejecting} onClose={() => setRejecting(null)}
@@ -225,6 +242,11 @@ function RequestRow({ r, children }: { r: HiringRequest; children?: React.ReactN
       </p>
       {r.status === "rejected" && r.approval_note && (
         <p className="mt-1 flex items-start gap-1 text-xs text-red-300"><XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{r.approval_note}</p>
+      )}
+      {r.status === "closed" && r.close_reason && (
+        <p className="mt-1 text-xs text-zinc-400">
+          Closed by {r.closed_by || "—"}{r.close_note ? `: ${r.close_note}` : ""}
+        </p>
       )}
       {r.status === "open" && r.approval_note && (
         <p className="mt-1 flex items-start gap-1 text-xs text-emerald-300"><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />{r.approval_note}</p>
@@ -356,6 +378,53 @@ function DeclineForm({ r, onClose, onDone }: { r: HiringRequest; onClose: () => 
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY_BUTTON} onClick={onClose} disabled={saving}>Cancel</button>
           <button type="button" className={PRIMARY_BUTTON} onClick={() => void save()} disabled={saving || !note.trim()}>Decline</button>
+        </div>
+      </div>
+    </ModalScrim>
+  );
+}
+
+function CloseForm({ r, onClose, onDone }: { r: HiringRequest; onClose: () => void; onDone: (label: string) => void }) {
+  const [reason, setReason] = useState<"filled" | "not_needed">(r.hired >= r.openings ? "filled" : "not_needed");
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    setSaving(true); setErr("");
+    try {
+      await call(`/api/admin/hr/hiring-requests/${r.id}/close`, { method: "POST", body: JSON.stringify({ reason, note }) });
+      onDone(reason === "filled" ? "filled" : "no longer needed");
+    } catch (e) { setErr(e instanceof Error ? e.message : "Could not save."); }
+    finally { setSaving(false); }
+  }
+  return (
+    <ModalScrim className="bg-black/60">
+      <div className={`${GLASS_CARD} mx-auto my-4 w-full max-w-md space-y-3 p-6`} role="dialog" aria-label="Close request">
+        <p className={T_SECTION}>Close: {r.position} × {r.openings} ({r.branch})</p>
+        <p className={T_CAPTION}>
+          Asked by {r.requested_by || "—"} on {day(r.created_at)} · {r.hired} of {r.openings} hired · {r.candidates} candidate
+          {r.candidates === 1 ? "" : "s"}. Closing stops recruiting for it; anyone already in the pipeline stays on the board.
+        </p>
+        <div className="space-y-1.5 text-sm text-zinc-200">
+          <label className="flex items-center gap-2">
+            <input type="radio" name="close-reason" checked={reason === "filled"} onChange={() => setReason("filled")} />
+            Filled
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="close-reason" checked={reason === "not_needed"} onChange={() => setReason("not_needed")} />
+            No longer needed
+          </label>
+        </div>
+        <label className="block">
+          <span className={T_LABEL}>{reason === "not_needed" ? "Why (the requester sees this) *" : "Note (optional)"}</span>
+          <textarea rows={3} className={`${TEXTAREA_CLASS} mt-1`} value={note} aria-label="Close note"
+            onChange={(e) => setNote(e.target.value)} />
+        </label>
+        {err && <p className="text-sm text-red-300">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={SECONDARY_BUTTON} onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="button" className={PRIMARY_BUTTON} onClick={() => void save()}
+            disabled={saving || (reason === "not_needed" && !note.trim())}>Close request</button>
         </div>
       </div>
     </ModalScrim>

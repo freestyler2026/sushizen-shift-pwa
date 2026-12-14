@@ -78,6 +78,10 @@ type Applicant = {
   latest_score?: number;
   latest_recommendation?: string;
   latest_outcome_reason?: string;
+  /** The server's answer to "what decision is this waiting for" (2026-12-14), and the
+   *  status it was worked out for -- HR Today counts the same rule. */
+  decide_reason?: DecideReason | null;
+  decide_for?: string;
   /** Days since anything happened to them, as opposed to days since they
    *  applied. Someone interviewed yesterday who applied six weeks ago is not
    *  stalled; the two numbers say different things. */
@@ -194,6 +198,12 @@ type Lane = "active" | "decide" | "closed" | "hired";
  *  say different things about one person (lesson 62). */
 type DecideReason = "review_hire" | "review_reject" | "consider_due" | "idle";
 
+/** The reasons the server accepts for a rejection (app/db_hr.py OUTCOME_REASONS). */
+const REJECT_REASON_KEYS = new Set([
+  "experience_short", "salary_gap", "failed_trial", "no_show", "availability",
+  "better_candidate", "withdrew", "unreachable", "lapsed", "other",
+]);
+
 /** What was recorded, in the words of the thing that recorded it. */
 const DECIDE_REASON_LABEL: Record<DecideReason, string> = {
   review_hire: "Review says hire",
@@ -232,6 +242,10 @@ function nextActionFor(reason: DecideReason, waited: number): string {
  *  than about somebody nobody had opened.
  */
 function decideReasonOf(a: Applicant): DecideReason | null {
+  // The server's rule (app/db_hr.py decide_reason) is the one HR Today counts.
+  // Used while the card is still at the status it was worked out for; a card
+  // moved on this screen falls back to the same rule worked out here.
+  if (a.decide_for !== undefined && a.decide_for === a.status) return a.decide_reason ?? null;
   const idle = a.days_since_move ?? a.days_in_pipeline ?? 0;
   // A recorded review, read only at the stage where it is still the latest
   // thing that happened. Past 'interviewed' somebody has acted on it already
@@ -2965,7 +2979,8 @@ function PlansView({
         <div className={`${GLASS_CARD} p-5`}>
           <p className={T_SECTION}>Waiting on a decision</p>
           <p className={`${T_CAPTION} mb-3`}>
-            Interviewed more than a week ago and still not decided.
+            Interviewed (or waiting for offer approval) and owing a decision — the same people HR Today counts
+            and Needs a decision lists.
           </p>
           {stalled.length === 0 ? (
             <p className={T_BODY}>Nobody is waiting. </p>
@@ -4463,6 +4478,9 @@ export default function HRRecruitmentPage() {
   /** The applicant we are asking for a CV, and the message once it is made. */
   const [cvFor, setCvFor] = useState<Applicant | null>(null);
   const [lane, setLane] = useState<Lane>("active");
+  // "interviewed" = only interviewed / at approval, as HR Today counts them.
+  const [decideStage, setDecideStage] = useState<"" | "interviewed">("");
+  const [bulkClosing, setBulkClosing] = useState(false);
   const [closedSearch, setClosedSearch] = useState("");
   // Rows decided during this sitting. On the board a decision moved a card to
   // another column and you saw it happen; in a list the row simply stops
@@ -4502,6 +4520,16 @@ export default function HRRecruitmentPage() {
       // HQ and Manila Management come here to ask for a hire and to see how it
       // is going; HR comes to work the board. Each opens on their own tab.
       if (["HQ", "MANILA_MANAGEMENT"].includes(role)) setView("requests");
+      // HR Today's "N interviewed candidates are waiting on a decision" opens
+      // exactly those people (yuejim, 2026-12-14: it opened Requests).
+      {
+        const qs = new URLSearchParams(window.location.search);
+        const v = qs.get("view");
+        if (v === "pipeline" || v === "requests" || v === "plans" || v === "interviews" || v === "calendar") setView(v);
+        const l = qs.get("lane");
+        if (l === "active" || l === "decide" || l === "hired" || l === "closed") setLane(l);
+        if (qs.get("stage") === "interviewed") setDecideStage("interviewed");
+      }
       {
         const role = String(auth?.role || "").toUpperCase();
         const held = (auth as { permissions?: string[] } | null)?.permissions || [];
@@ -5052,13 +5080,48 @@ export default function HRRecruitmentPage() {
   // Oldest first, and the oldest is the first row -- the point of this screen
   // is being able to name the longest-waiting person without scrolling.
   const decideRows = [
-    ...lanes.decide,
+    ...lanes.decide.filter((a) => !decideStage || a.status === "interviewed" || a.status === "approval"),
     // Decided a moment ago and therefore no longer stalled -- kept in place so
     // the person who pressed the button can see what they recorded.
     ...applicants.filter((a) => justDecided[a.id] && laneOf(a) !== "decide"),
   ].sort(
     (a, b) => (b.days_since_move ?? b.days_in_pipeline ?? 0)
             - (a.days_since_move ?? a.days_in_pipeline ?? 0));
+
+  /** Close everyone whose scored review already says reject (yuejim, 2026-12-14:
+   *  12 of the 25 "waiting on a decision" had been decided -- the review said
+   *  reject -- and nothing had moved them). The review's own reason is kept. */
+  const reviewRejects = lanes.decide.filter(
+    (a) => decideReasonOf(a) === "review_reject" && !justDecided[a.id]
+      && (!decideStage || a.status === "interviewed" || a.status === "approval"));
+  const handleCloseReviewRejects = useCallback(async () => {
+    const auth = authRef.current;
+    if (!auth || reviewRejects.length === 0) return;
+    if (!window.confirm(
+      `Close ${reviewRejects.length} candidate(s) whose interview review says reject?\n\n`
+      + reviewRejects.map((a) => `• ${a.full_name}`).join("\n")
+      + `\n\nThey move to Closed with the review's reason. Nothing is sent to them.`)) return;
+    setBulkClosing(true);
+    setError("");
+    const failed: string[] = [];
+    for (const a of reviewRejects) {
+      const reason = REJECT_REASON_KEYS.has(a.latest_outcome_reason || "") ? a.latest_outcome_reason : "other";
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/hr/applicants/${a.id}`, {
+          method: "PATCH",
+          headers: getAuthHeaders(auth),
+          body: JSON.stringify({ status: "rejected", rejection_reason: reason, origin_screen: "decide_review_reject_bulk" }),
+        });
+        if (!res.ok) failed.push(a.full_name);
+      } catch {
+        failed.push(a.full_name);
+      }
+    }
+    setBulkClosing(false);
+    if (failed.length) setError(`Not closed: ${failed.join(", ")} — try again or close them one by one.`);
+    void loadData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewRejects.map((a) => a.id).join(","), loadData]);
 
   const closedQuery = closedSearch.trim().toLowerCase();
   const closedRows = [...lanes.closed]
@@ -5349,6 +5412,24 @@ export default function HRRecruitmentPage() {
           <div className="flex">
             <div className="min-w-0 flex-1 overflow-x-auto">
             {lane === "decide" ? (
+              <>
+              {(decideStage || reviewRejects.length > 0) && (
+                <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 text-xs" data-testid="decide-tools">
+                  {decideStage && (
+                    <span className="flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-violet-100">
+                      Interviewed only — as counted on HR Today
+                      <button type="button" className="text-violet-300 hover:text-white" onClick={() => setDecideStage("")}
+                        aria-label="Show everybody waiting">✕</button>
+                    </span>
+                  )}
+                  {reviewRejects.length > 0 && (
+                    <button type="button" disabled={bulkClosing} className={`${SMALL_BUTTON} ml-auto`}
+                      onClick={() => void handleCloseReviewRejects()}>
+                      {bulkClosing ? "Closing…" : `Close the ${reviewRejects.length} whose review says reject`}
+                    </button>
+                  )}
+                </div>
+              )}
               <DecisionList
                 rows={decideRows}
                 decided={justDecided}
@@ -5357,6 +5438,7 @@ export default function HRRecruitmentPage() {
                 onDecideApproval={setDecideFor}
                 canApprove={canApprove}
               />
+              </>
             ) : lane === "hired" ? (
               <HiredOutcomes auth={authRef.current} onSelectName={(name) => {
                 // The hire's own card holds the interview, the resume and the

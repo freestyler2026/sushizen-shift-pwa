@@ -96,6 +96,8 @@ type StaffRanking = {
   resolved_count: number;
   latest_issued_date: string | null;
   has_suspension: boolean;
+  /** Marked SEPARATED on the roster (yuejim, 2026-12-14: 15 of the top 40 had left). */
+  separated?: boolean;
 };
 
 type NteTemplate = {
@@ -845,6 +847,8 @@ export default function EmployeeCasesPage() {
     { key: string; label: string; hint: string; level?: string; note_required?: boolean; monitor?: string }[]
   >([]);
   const [ranking, setRanking] = useState<StaffRanking[]>([]);
+  // People who have left are hidden by default; their notices stay on record.
+  const [showLeft, setShowLeft] = useState(false);
   const [templates, setTemplates] = useState<NteTemplate[]>([]);
   const [requests, setRequests] = useState<NteRequest[]>([]);
   const [staffList, setStaffList] = useState<string[]>([]);
@@ -1013,6 +1017,14 @@ export default function EmployeeCasesPage() {
   const [issueTemplateId, setIssueTemplateId] = useState("");
   const [issueReason, setIssueReason] = useState("");
   const [issuing, setIssuing] = useState(false);
+  // The approved request this notice is being written for (yuejim, 2026-12-14).
+  // Pending's "Issue NTE" used to send the report's own words as the notice at
+  // once; HR then wrote the real one here and the employee got two. Now the
+  // button opens this form with the request in it, and issuing closes the request.
+  const [issueFor, setIssueFor] = useState<NteRequest | null>(null);
+  // A request to open once the list has loaded: from ?request= (the monitor's
+  // "Issue it" link) or from a half-written draft. `fill` = put its text in.
+  const wantIssueFor = useRef<{ id: string; fill: boolean } | null>(null);
 
   // ── Keep half-written notices ──────────────────────────────────────────────
   // Remember the city the user actually picked, so a reload does not drop them
@@ -1040,8 +1052,9 @@ export default function EmployeeCasesPage() {
     if (!accessReady || issueDraftLoaded.current) return;
     issueDraftLoaded.current = true;
     const d = loadDraft<{ staff: string; date: string; approvedBy: string;
-                          type: CaseType; reason: string }>(ISSUE_DRAFT_KEY);
+                          type: CaseType; reason: string; requestId?: string }>(ISSUE_DRAFT_KEY);
     if (!d) return;
+    if (d.requestId && !wantIssueFor.current) wantIssueFor.current = { id: d.requestId, fill: false };
     if (d.staff) setIssueStaffName(d.staff);
     if (d.date) setIssueDate(d.date);
     if (d.approvedBy) setIssueApprovedBy(d.approvedBy);
@@ -1064,9 +1077,34 @@ export default function EmployeeCasesPage() {
     if (!issueDraftLoaded.current) return;
     if (issueDirty) saveDraft(ISSUE_DRAFT_KEY, { staff: issueStaffName, date: issueDate,
                                                  approvedBy: issueApprovedBy,
-                                                 type: issueCaseType, reason: issueReason });
+                                                 type: issueCaseType, reason: issueReason,
+                                                 requestId: issueFor?.id || "" });
     else clearDraft(ISSUE_DRAFT_KEY);
-  }, [issueDirty, issueStaffName, issueDate, issueApprovedBy, issueCaseType, issueReason]);
+  }, [issueDirty, issueStaffName, issueDate, issueApprovedBy, issueCaseType, issueReason, issueFor]);
+
+  /** Open Issue Notice for an approved request, its report already in the form. */
+  const openIssueFor = useCallback((req: NteRequest) => {
+    setIssueFor(req);
+    setIssueStaffName(req.staff_name);
+    setIssueReason(req.reason || "");
+    setIssueDate(todayStr());
+    setIssueIssuedBy(req.assigned_to || currentUser);
+    setIssueApprovedBy(req.reviewed_by || "");
+    setIssueCaseType((req.case_type || "NTE") as CaseType);
+    setIssueViolationCode(req.violation_code || "");
+    setTab("issue");
+  }, [currentUser]);
+
+  // ?request=<id> or a draft: open it once the requests are in.
+  useEffect(() => {
+    const want = wantIssueFor.current;
+    if (!want || requests.length === 0) return;
+    wantIssueFor.current = null;
+    const req = requests.find((r) => r.id === want.id && r.status === "APPROVED");
+    if (!req) return;
+    if (want.fill) openIssueFor(req);
+    else setIssueFor(req);
+  }, [requests, openIssueFor]);
 
   // Hold off a new-deploy reload while either notice is half written.
   useUnsavedGuard("employee-cases", reqDirty || issueDirty);
@@ -1122,10 +1160,14 @@ export default function EmployeeCasesPage() {
         setIssueIssuedBy(name);
         setCurrentUserRole(role);
         // The monitor links here with ?tab=request / pending / history.
-        const wanted = new URLSearchParams(window.location.search).get("tab");
+        const qs = new URLSearchParams(window.location.search);
+        const wanted = qs.get("tab");
         if (wanted && ["board", "request", "pending", "issue", "history", "cash", "formal"].includes(wanted)) {
           setTab(wanted as PageTab);
         }
+        // The monitor's "Issue it" opens the form for that one request.
+        const reqId = qs.get("request");
+        if (reqId) wantIssueFor.current = { id: reqId, fill: true };
         try {
           const cfg = await fetch("/api/admin/cases/triage-config", {
             headers: getAuthHeaders(resolved) as Record<string, string>,
@@ -1344,29 +1386,9 @@ export default function EmployeeCasesPage() {
   };
 
   // ── Issue from Pending ─────────────────────────────────────────────────────
-  const handleIssueFromRequest = async (req: NteRequest) => {
-    if (!window.confirm(`Issue NTE to ${req.staff_name}? This will create a formal NTE record.`)) return;
-    setError("");
-    try {
-      const res = await fetch(`/api/admin/cases/requests/${req.id}/issue`, {
-        method: "POST",
-        headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ issued_by: currentUser }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error((data as any).detail || `HTTP ${res.status}`);
-      const triggered = (data as any).suspension_triggered;
-      setSuccessMsg(
-        triggered
-          ? `NTE issued to ${req.staff_name}. Suspension auto-created!`
-          : `NTE issued to ${req.staff_name}. Visible in Case History.`
-      );
-      setTab("history");
-      await loadData();
-    } catch (e: any) {
-      setError(e?.message || "Failed to issue");
-    }
-  };
+  // Pending's button opens Issue Notice with the request in it (openIssueFor):
+  // issuing the report's words at once is what produced two notices for one
+  // report on 2026-12-14.
 
   // Auto-clear success message
   useEffect(() => {
@@ -1376,9 +1398,16 @@ export default function EmployeeCasesPage() {
   }, [successMsg]);
 
   // ── Template selection → auto-fill reason ─────────────────────────────────
+  // Cleared only when the template is switched off. It used to clear whenever
+  // the templates (re)loaded with none in use -- which is every page load -- so
+  // a restored draft, or a request opened in this form, was wiped a moment
+  // after it appeared (found 2026-12-14).
+  const usedTemplate = useRef(issueUseTemplate);
   useEffect(() => {
+    const was = usedTemplate.current;
+    usedTemplate.current = issueUseTemplate;
     if (!issueUseTemplate || !issueTemplateId) {
-      if (!issueUseTemplate) setIssueReason("");
+      if (was && !issueUseTemplate) setIssueReason("");
       return;
     }
     const tpl = templates.find((t) => t.id === issueTemplateId);
@@ -1408,19 +1437,34 @@ export default function EmployeeCasesPage() {
     setError("");
     setSuccessMsg("");
     try {
-      const res = await fetch(`/api/admin/cases/create`, {
-        method: "POST",
-        headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          city,
-          staff_name: issueStaffName.trim(),
-          reason: issueReason.trim(),
-          issued_by: issueIssuedBy || currentUser,
-          issued_date: issueDate || todayStr(),
-          case_type: issueCaseType,
-          approved_by: issueApprovedBy.trim(),
-        }),
-      });
+      const res = issueFor
+        // Issuing the approved request: one notice, and the request closes with it.
+        ? await fetch(`/api/admin/cases/requests/${issueFor.id}/issue`, {
+            method: "POST",
+            headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({
+              issued_by: issueIssuedBy || currentUser,
+              reason: issueReason.trim(),
+              case_type: issueCaseType,
+              violation_code: issueViolationCode,
+              issued_date: issueDate || todayStr(),
+            }),
+          })
+        : await fetch(`/api/admin/cases/create`, {
+            method: "POST",
+            headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({
+              city,
+              staff_name: issueStaffName.trim(),
+              reason: issueReason.trim(),
+              issued_by: issueIssuedBy || currentUser,
+              issued_date: issueDate || todayStr(),
+              case_type: issueCaseType,
+              approved_by: issueApprovedBy.trim(),
+              // Picked from the catalogue but never sent: the notice lost its ground.
+              violation_code: issueViolationCode,
+            }),
+          });
       const resData = await res.json();
       if (!res.ok)
         throw new Error((resData as any).detail || `HTTP ${res.status}`);
@@ -1436,7 +1480,9 @@ export default function EmployeeCasesPage() {
       setIssueApprovedBy("");
       setIssueUseTemplate(false);
       setIssueTemplateId("");
-      setTab("board");
+      setIssueViolationCode("");
+      setTab(issueFor ? "history" : "board");
+      setIssueFor(null);
       await loadData();
     } catch (e: any) {
       setError(e?.message || "Failed to issue notice");
@@ -1975,6 +2021,23 @@ export default function EmployeeCasesPage() {
       setAddItemError(e instanceof Error ? e.message : String(e));
     } finally {
       setAddItemSaving(false);
+    }
+  }
+
+  async function downloadNotice(nteId: string, staffName: string) {
+    try {
+      const res = await fetch(`/api/admin/nte/staff-records/${encodeURIComponent(nteId)}/letter`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `NTE_${staffName.replace(/[^A-Za-z0-9]+/g, "_")}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(`Could not make the PDF: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -2565,7 +2628,14 @@ export default function EmployeeCasesPage() {
               <p className={T_BODY}>No NTE records for {city}.</p>
             </div>
           )}
+          {ranking.some((r) => r.separated) && (
+            <label className="flex items-center gap-2 text-xs text-zinc-400" data-testid="board-show-left">
+              <input type="checkbox" checked={showLeft} onChange={(e) => setShowLeft(e.target.checked)} />
+              Also show people who have left ({ranking.filter((r) => r.separated).length})
+            </label>
+          )}
           {ranking
+            .filter((r) => showLeft || !r.separated)
             .slice()
             .sort((a, b) => b.total_count - a.total_count)
             .map((staff) => {
@@ -2594,6 +2664,9 @@ export default function EmployeeCasesPage() {
                       <span className="text-base font-semibold text-white truncate">
                         {staff.staff_name}
                       </span>
+                      {staff.separated && (
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-zinc-400">Left</span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={T_CAPTION}>
@@ -2995,10 +3068,10 @@ export default function EmployeeCasesPage() {
                         <button
                           type="button"
                           className={`${PRIMARY_BUTTON} flex items-center gap-2 text-sm`}
-                          onClick={() => handleIssueFromRequest(req)}
+                          onClick={() => openIssueFor(req)}
                         >
                           <CheckCircle className="h-4 w-4" />
-                          Issue NTE
+                          Write and issue the notice
                         </button>
                       </div>
                     </div>
@@ -3055,8 +3128,30 @@ export default function EmployeeCasesPage() {
         <div className={`${GLASS_CARD} space-y-5 p-5`}>
           <p className={T_SECTION}>Issue Notice to Explain</p>
 
-          {/* Issuing directly is deciding, and three people decide (owner, 2026-12-11). */}
-          {!canDecide && (
+          {issueFor && (
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-violet-500/40 bg-violet-950/20 px-4 py-3" data-testid="issue-for-request">
+              <div className="min-w-0 text-sm text-violet-100">
+                <p>
+                  Writing the notice for the report on <span className="font-semibold">{issueFor.staff_name}</span>
+                  {" "}by {issueFor.requested_by} ({fmtDate(issueFor.request_date)})
+                  {issueFor.reviewed_by ? `, decided by ${issueFor.reviewed_by}` : ""}.
+                </p>
+                <p className="mt-1 text-xs text-violet-200/80">
+                  The report&rsquo;s text is below. Rewrite it as the notice, or fill it from a template — the
+                  employee receives what is in the box. Issuing closes the request; nothing else needs to be issued.
+                </p>
+              </div>
+              {issueFor.image_url && (
+                <a href={issueFor.image_url} target="_blank" rel="noreferrer" className={`${SMALL_BUTTON} flex items-center gap-1 text-xs`}>
+                  <FileText className="h-3.5 w-3.5" /> Evidence
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* Issuing directly is deciding, and three people decide (owner, 2026-12-11).
+              A request already decided and assigned is issued by the person it was given to. */}
+          {!canDecide && !issueFor && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
               <p className="text-sm text-amber-200">
@@ -3085,15 +3180,20 @@ export default function EmployeeCasesPage() {
             {/* Staff Name */}
             <div>
               <label className={`${T_LABEL} mb-1.5 block`}>Staff Name *</label>
-              <SelectDark
-                value={issueStaffName}
-                onChange={setIssueStaffName}
-                className={SELECT_CLASS}
-                options={[
-                  { value: "", label: "— Select staff —" },
-                  ...staffList.map((name) => ({ value: name, label: name })),
-                ]}
-              />
+              {issueFor ? (
+                // The request is about this person; the notice cannot go to someone else.
+                <p className={`${INPUT_CLASS} cursor-not-allowed opacity-80`}>{issueFor.staff_name}</p>
+              ) : (
+                <SelectDark
+                  value={issueStaffName}
+                  onChange={setIssueStaffName}
+                  className={SELECT_CLASS}
+                  options={[
+                    { value: "", label: "— Select staff —" },
+                    ...staffList.map((name) => ({ value: name, label: name })),
+                  ]}
+                />
+              )}
             </div>
             {/* Date */}
             <div>
@@ -3202,7 +3302,7 @@ export default function EmployeeCasesPage() {
               onClick={() => void handleIssueNte()}
               disabled={
                 issuing ||
-                !canDecide ||
+                (!canDecide && !issueFor) ||
                 !issueStaffName.trim() ||
                 !issueReason.trim() ||
                 !issueApprovedBy.trim()
@@ -3215,6 +3315,7 @@ export default function EmployeeCasesPage() {
             <button
               type="button"
               onClick={() => {
+                setIssueFor(null);
                 setIssueStaffName("");
                 setIssueDate(todayStr());
                 setIssueReason("");
@@ -3405,6 +3506,16 @@ export default function EmployeeCasesPage() {
                               {nte.resolved_at ? fmtDate(nte.resolved_at) : "—"}
                             </span>
                           )}
+                          {/* The notice as a PDF, to hand over or file (yuejim, 2026-12-14). */}
+                          <button
+                            type="button"
+                            onClick={() => void downloadNotice(nte.id, nte.staff_name)}
+                            className={`${SMALL_BUTTON} flex items-center gap-1`}
+                            title="The notice as issued, its receipt and, on page 2, the explanation and decision"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            PDF
+                          </button>
                           {["ADMIN", "HQ"].includes(currentUserRole) && (
                             <button
                               type="button"

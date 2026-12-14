@@ -11,6 +11,7 @@ import { getAuth, getAuthHeaders } from "@/lib/auth";
 import { API_BASE } from "@/lib/api";
 import { dispatchBadgeRefresh } from "@/lib/badgeEvents";
 import ModalScrim from "@/components/ModalScrim";
+import StaffNamePicker from "@/components/StaffNamePicker";
 import {
   BADGE_ERROR, BADGE_INFO, BADGE_SUCCESS, BADGE_WARNING,
   GLASS_CARD, PRIMARY_BUTTON, SMALL_BUTTON, T_LABEL, T_SECTION, TEXTAREA_CLASS,
@@ -52,6 +53,8 @@ type IncidentDetail = {
   incident_datetime: string; status: string; created_at: string;
   updated_at: string; replies: Reply[]; attachments: Attachment[];
   internal_notes: InternalNote[];
+  /** Handed to NTE Cases as a staff issue (2026-12-14). */
+  nte_request_id?: string | null;
   /** What it was filed at, once somebody has re-graded it. */
   severity_original?: string | null;
   severity_set_by?: string;
@@ -203,6 +206,31 @@ export default function AdminIncidentDetailPage() {
     } catch (e: unknown) {
       setStatusError(e instanceof Error ? e.message : "Failed to update");
     } finally { setStatusUpdating(false); }
+  };
+
+  // A report about an employee's conduct belongs to NTE Cases (yuejim,
+  // 2026-12-14): Richard's altercation report sat here at "new".
+  const [nteStaff, setNteStaff] = useState("");
+  const [nteBusy, setNteBusy] = useState(false);
+  const [nteError, setNteError] = useState("");
+  const handleSendToNte = async () => {
+    const a = getAuth();
+    if (!a || !item || !nteStaff) return;
+    setNteBusy(true); setNteError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/incidents/${reportId}/to-nte`, {
+        method: "POST", headers: getAuthHeaders(a),
+        body: JSON.stringify({ staff_name: nteStaff }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error((j as { detail?: string }).detail || `HTTP ${res.status}`);
+      }
+      dispatchBadgeRefresh("adminIncidents");
+      await fetchDetail();
+    } catch (e: unknown) {
+      setNteError(e instanceof Error ? e.message : "Could not send");
+    } finally { setNteBusy(false); }
   };
 
   const handleSetSeverity = async () => {
@@ -566,6 +594,36 @@ export default function AdminIncidentDetailPage() {
           {lifeError && <span className="text-xs text-red-400">{lifeError}</span>}
           {lifeSuccess && <span className="text-xs text-emerald-400">{lifeSuccess}</span>}
         </div>
+      </div>
+
+      {/* ── About an employee's conduct → NTE Cases ───────────────── */}
+      <div className={`${GLASS_CARD} space-y-3 p-5`} data-testid="incident-to-nte">
+        <p className="text-sm font-semibold text-white">Is this about an employee&rsquo;s conduct?</p>
+        {item.nte_request_id ? (
+          <p className="text-sm text-emerald-300">
+            Sent to NTE Cases as a staff issue.{" "}
+            <a href="/admin/employee-cases/monitor" className="underline">Open NTE Cases</a>
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-zinc-400">
+              Then it is HR&rsquo;s, not an operations incident. Sending it makes it a staff issue in NTE Cases, where
+              Yusuke, Peter or the owner decide whether a Notice to Explain is issued. This report closes, and the
+              reporter is told where it went.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-64">
+                <StaffNamePicker value={nteStaff} onChange={setNteStaff} city={item.city || "manila"}
+                  aria-label="Employee the report is about" placeholder="Which employee" />
+              </div>
+              <button type="button" className={PRIMARY_BUTTON} disabled={!nteStaff || nteBusy}
+                onClick={() => void handleSendToNte()}>
+                {nteBusy ? "Sending…" : "Send to NTE Cases"}
+              </button>
+            </div>
+            {nteError && <p className="text-xs text-red-400">{nteError}</p>}
+          </>
+        )}
       </div>
 
       {/* ── HQ Internal Notes ─────────────────────────────────────── */}

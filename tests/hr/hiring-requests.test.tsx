@@ -27,7 +27,7 @@ const base = { reason: "replacement", reason_label: "Replacement (someone left)"
   approved_by: null, approved_at: null, approval_note: null, notes: "Lunch shift", created_at: "2026-12-11T03:00:00Z",
   candidates: 0, interviewed: 0, at_offer: 0, hired: 0, remaining: 2, target_start_date: "2026-12-30" };
 const LIST = (canApprove: boolean, canRequest = true) => ({
-  ok: true, can_request: canRequest, can_approve: canApprove, me: "Hidenobu Yuzawa",
+  ok: true, can_request: canRequest, can_approve: canApprove, can_close: canApprove, me: "Hidenobu Yuzawa",
   branches: ["Paranaque", "Cubao"], reasons: { replacement: "Replacement (someone left)", new_hire: "Additional headcount" },
   requests: [
     { ...base, id: "p1", branch: "Cubao", position: "Kitchen staff", openings: 2, status: "pending_approval",
@@ -91,5 +91,27 @@ describe("Hiring requests", () => {
     expect(calls.find((c) => c.url.endsWith("/hiring-requests") && c.method === "POST")!.body)
       .toMatchObject({ branch: "Cubao", position: "Kitchen staff", resigned_staff_name: "Ana Cruz", openings: 1 });
     expect(await screen.findByText(/waiting for HQ approval/)).toBeTruthy();
+  });
+});
+
+describe("Closing an open request (yuejim, 2026-12-14)", () => {
+  it("HR closes it as no longer needed, saying why", async () => {
+    render(<HiringRequests />);
+    fireEvent.click(await screen.findByTestId("close-req-o1"));
+    const dlg = screen.getByRole("dialog", { name: "Close request" });
+    fireEvent.click(within(dlg).getByLabelText("No longer needed"));
+    const btn = within(dlg).getByText("Close request") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);                         // the requester needs a reason
+    fireEvent.change(within(dlg).getByLabelText("Close note"), { target: { value: "Branch plan changed" } });
+    fireEvent.click(btn);
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith("/hiring-requests/o1/close"))?.body)
+      .toEqual({ reason: "not_needed", note: "Branch plan changed" }));
+  });
+
+  it("is not offered to someone who cannot close", async () => {
+    canApprove = false;
+    render(<HiringRequests />);
+    await screen.findByTestId("hire-req-o1");
+    expect(screen.queryByTestId("close-req-o1")).toBeNull();
   });
 });

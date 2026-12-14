@@ -56,7 +56,9 @@ export type FuScheduleRow = {
   suggested_method: string;
   planned_date: string;
   deadline: string;
-  state: "done" | "late" | "due" | "overdue" | "upcoming";
+  /** before_plan: its deadline had passed before the plan was made, so it is
+   *  not "overdue" -- nobody could have done it on time (2026-12-14). */
+  state: "done" | "late" | "due" | "overdue" | "upcoming" | "before_plan";
   completed: FuContact | null;
   attempts: FuContact[];
   records: FuContact[];
@@ -83,6 +85,7 @@ export type FuPlan = {
     pic: FuAuditLine;
     actions: FuAuditLine;
     late_or_missed: string[];
+    before_plan?: string[];
   };
   review?: {
     progress?: string;
@@ -100,6 +103,7 @@ export type FuPlan = {
 export type FuSummary = {
   staff_name: string;
   overdue: string[];
+  before_plan?: string[];
   due_today: string[];
   next: { label: string; date: string } | null;
   done: number;
@@ -112,4 +116,5 @@ export const STATE_LABEL: Record<FuScheduleRow["state"], string> = {
   due: "Due",
   overdue: "Overdue",
   upcoming: "Upcoming",
+  before_plan: "Before the plan was made",
 };

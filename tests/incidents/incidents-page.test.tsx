@@ -43,6 +43,11 @@ vi.mock("@/lib/auth", async (importOriginal) => {
 
 vi.mock("@/lib/api", () => ({ API_BASE: "" }));
 
+vi.mock("@/components/StaffNamePicker", () => ({
+  default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) =>
+    <input aria-label="Which employee" value={value} onChange={(e) => onChange(e.target.value)} />,
+}));
+
 const mockDispatchBadgeRefresh = vi.fn();
 vi.mock("@/lib/badgeEvents", () => ({
   dispatchBadgeRefresh: (...args: unknown[]) => mockDispatchBadgeRefresh(...args),
@@ -694,5 +699,39 @@ describe("/incidents — fmtDt utility", () => {
     await renderPage();
     // incident_datetime is only shown in expanded view; just test rendering doesn't crash
     await waitFor(() => screen.getByText("Product Issue"));
+  });
+});
+
+describe("/incidents — a staff conduct report goes to HR (yuejim, 2026-12-14)", () => {
+  beforeEach(() => { mockAuth = staffAuth({ city: "manila" }); });
+
+  it("is sent as an NTE request about the chosen employee, not as an incident", async () => {
+    const posted: { url: string; body: unknown }[] = [];
+    mockFetch.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if ((init?.method ?? "GET").toUpperCase() === "POST") posted.push({ url: u, body: JSON.parse(String(init?.body || "{}")) });
+      if (u.includes("/cases/requests/submit")) return Promise.resolve(fetchOk({ ok: true, request: { id: "r1" } }));
+      if (u.includes("staff_master") || u.includes("/staff")) return Promise.resolve(fetchOk({ names: ["Wallen Galasinao"], staff: [{ staff_name: "Wallen Galasinao" }] }));
+      return Promise.resolve(fetchOk(EMPTY_LIST));
+    });
+    await renderPage();
+    fireEvent.click(await screen.findByText("New Report"));
+    fireEvent.click(screen.getByTestId("category-staff-conduct"));
+    expect(screen.getByTestId("staff-conduct-panel").textContent).toMatch(/goes to HR as a staff issue/);
+    expect(screen.queryByText("Severity")).toBeNull();
+    chooseValue("— Select —", "Paranaque");
+    fireEvent.change(screen.getByPlaceholderText(/What happened, when/i), { target: { value: "Sleeping in the kitchen during service." } });
+    // No employee chosen yet: refused.
+    fireEvent.click(screen.getByText("Submit Report"));
+    expect(await screen.findByText(/Choose the employee this is about/)).toBeInTheDocument();
+    expect(posted).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Which employee"), { target: { value: "Wallen Galasinao" } });
+    fireEvent.click(screen.getByText("Submit Report"));
+    expect(await screen.findByText(/Sent to HR as a staff issue about Wallen Galasinao/)).toBeInTheDocument();
+    expect(posted.map((p) => p.url)).toEqual(["/api/admin/cases/requests/submit"]);   // no incident filed
+    expect(posted[0].body).toMatchObject({ city: "manila", staff_name: "Wallen Galasinao", case_type: "NTE",
+      requested_by: "Jay Nishimura" });
+    expect(String((posted[0].body as { reason: string }).reason)).toMatch(/^Sleeping in the kitchen during service\.\n\n\(Paranaque/);
   });
 });

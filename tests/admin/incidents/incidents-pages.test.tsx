@@ -95,6 +95,11 @@ vi.mock("@/lib/badgeEvents", () => ({
 import AdminIncidentsPage from "@/app/admin/incidents/page";
 import AdminIncidentDetailPage from "@/app/admin/incidents/[id]/page";
 
+vi.mock("@/components/StaffNamePicker", () => ({
+  default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) =>
+    <input aria-label="Employee the report is about" value={value} onChange={(e) => onChange(e.target.value)} />,
+}));
+
 // ══════════════════════════════════════════════════════════════════════════════
 // Test fixtures
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1084,6 +1089,36 @@ describe("AdminIncidentDetailPage (detail)", () => {
       await waitFor(() => {
         expect(screen.getByText("report.pdf")).toBeInTheDocument();
       });
+    });
+  });
+
+  // yuejim, 2026-12-14: an altercation report sat at "new" here and never
+  // reached NTE Cases, where HR decides whether a notice goes out.
+  describe("a report about an employee's conduct", () => {
+    it("is sent to NTE Cases about the chosen employee", async () => {
+      const fetchMock = makeFetch([
+        { match: "/to-nte", method: "POST", body: { ok: true, nte_request_id: "r1" } },
+      ]);
+      await renderAndLoad(fetchMock);
+      const box = screen.getByTestId("incident-to-nte");
+      const send = within(box).getByRole("button", { name: "Send to NTE Cases" }) as HTMLButtonElement;
+      expect(send.disabled).toBe(true);
+      fireEvent.change(within(box).getByLabelText("Employee the report is about"), { target: { value: "Mona Medrano" } });
+      fireEvent.click(send);
+      await waitFor(() => {
+        const call = fetchMock.mock.calls.find((c: unknown[]) => String(c[0]).endsWith("/api/admin/incidents/INC-001/to-nte"));
+        expect(call).toBeTruthy();
+        expect(JSON.parse(String((call![1] as RequestInit).body))).toEqual({ staff_name: "Mona Medrano" });
+      });
+    });
+
+    it("says so once it has been sent", async () => {
+      const fetchMock = makeFetch([
+        { match: "/api/admin/incidents/INC-001", method: "GET", body: { item: { ...INCIDENT_DETAIL, nte_request_id: "r1" } } },
+      ]);
+      await renderAndLoad(fetchMock);
+      expect(screen.getByTestId("incident-to-nte").textContent).toMatch(/Sent to NTE Cases as a staff issue/);
+      expect(screen.queryByRole("button", { name: "Send to NTE Cases" })).toBeNull();
     });
   });
 });

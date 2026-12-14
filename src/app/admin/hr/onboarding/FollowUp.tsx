@@ -22,6 +22,9 @@ import { BADGE_ERROR, BADGE_INFO, BADGE_SUCCESS, BADGE_WARNING, SMALL_BUTTON, T_
 const FIELD = "w-full rounded-lg border border-white/10 bg-white/6 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-violet-500/50";
 
 function stateBadge(state: FuScheduleRow["state"]) {
+  if (state === "before_plan") {
+    return <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-zinc-400">{STATE_LABEL[state]}</span>;
+  }
   const cls = state === "done" ? BADGE_SUCCESS : state === "overdue" ? BADGE_ERROR
     : state === "late" || state === "due" ? BADGE_WARNING : BADGE_INFO;
   return <span className={cls}>{STATE_LABEL[state]}</span>;
@@ -338,6 +341,12 @@ export default function FollowUpSection({ onboardingId }: { onboardingId: string
         {line("Direct PIC consultation", a.pic)}
         {line("Actions verified", a.actions)}
         {a.late_or_missed.length > 0 && <p className="text-xs text-amber-300">Late or missed: {a.late_or_missed.join(", ")}</p>}
+        {(a.before_plan?.length ?? 0) > 0 && (
+          <p className="text-xs text-zinc-400" data-testid="followup-before-plan">
+            Already past when this plan was made: {a.before_plan!.join(", ")}. Not counted as overdue — record them if
+            they did happen.
+          </p>
+        )}
       </div>
       <Review onboardingId={onboardingId} plan={plan} onSaved={adopt} />
       {(plan.template?.rules || []).length > 0 && (

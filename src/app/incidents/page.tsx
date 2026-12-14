@@ -36,6 +36,7 @@ import {
   TEXTAREA_CLASS,
 } from "@/lib/ui-tokens";
 import SelectDark from "@/components/SelectDark";
+import StaffNamePicker from "@/components/StaffNamePicker";
 
 const INCIDENT_CATEGORIES = [
   "Product Issue",
@@ -48,6 +49,13 @@ const INCIDENT_CATEGORIES = [
   "Injury",
   "Other",
 ] as const;
+
+/** An employee's behaviour is HR's, not an operations incident (yuejim,
+ *  2026-12-14). Reports about a person -- Wallen asleep in the kitchen, an
+ *  altercation at Taft -- were filed here as "Other" and never reached the NTE
+ *  cases, where HR decides whether a notice goes out. This choice sends the
+ *  report there instead, as a staff issue. */
+const STAFF_CONDUCT = "Staff conduct";
 
 const SEVERITY_LEVELS = [
   { value: "low",      label: "Low",      emoji: "🟢", active: "border-emerald-500/60 bg-emerald-500/20 text-emerald-300", inactive: "border-white/10 bg-white/5 text-zinc-400 hover:border-emerald-500/30 hover:text-emerald-300" },
@@ -193,6 +201,8 @@ export default function IncidentsPage() {
   const [branch, setBranch]               = useState("");
   const [reporter, setReporter]           = useState(staffName);
   const [category, setCategory]           = useState<string>("");
+  const [aboutStaff, setAboutStaff]       = useState("");
+  const conduct = category === STAFF_CONDUCT;
   const [severity, setSeverity]           = useState("medium");
   const [description, setDescription]     = useState("");
   const [incidentDatetime, setIncidentDatetime] = useState("");
@@ -246,6 +256,47 @@ export default function IncidentsPage() {
     if (!category)           { setSubmitError("Please select a category"); return; }
     if (!branch)             { setSubmitError("Please select a branch"); return; }
     if (!description.trim()) { setSubmitError("Please enter a description"); return; }
+    if (conduct && !aboutStaff) { setSubmitError("Choose the employee this is about"); return; }
+
+    if (conduct) {
+      setSubmitting(true);
+      try {
+        const a = await refreshAuthFromApi(getAuth());
+        if (!a) throw new Error("Not authenticated");
+        const when = incidentDatetime ? incidentDatetime.replace("T", " ") : "";
+        const res = await fetch(`${API_BASE}/api/admin/cases/requests/submit`, {
+          method: "POST", headers: getAuthHeaders(a),
+          body: JSON.stringify({
+            city: formCity, staff_name: aboutStaff, case_type: "NTE",
+            requested_by: reporter || a.staffName,
+            request_date: incidentDatetime ? incidentDatetime.slice(0, 10) : "",
+            reason: `${description.trim()}\n\n(${branch}${when ? `, ${when}` : ""} — reported from Incident Report)`,
+          }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        const reqId: string = data.request?.id || data.id || "";
+        let imageUploadOk = true;
+        if (imageFile && reqId) {
+          const fd = new FormData();
+          fd.append("file", await prepareUpload(imageFile));
+          const hdrs = { ...(getAuthHeaders(a) as Record<string, string>) };
+          delete hdrs["Content-Type"];
+          const up = await fetch(`${API_BASE}/api/admin/cases/requests/${reqId}/upload-image`, {
+            method: "POST", headers: hdrs, body: fd });
+          if (!up.ok) imageUploadOk = false;
+        }
+        setSubmitSuccess(
+          `Sent to HR as a staff issue about ${aboutStaff}. HR decides whether a Notice to Explain is issued.`
+          + (imageUploadOk ? "" : " The photo did not upload — send it to HR directly."));
+        setShowForm(false);
+        setCategory(""); setBranch(""); setSeverity("medium"); setAboutStaff("");
+        setDescription(""); setIncidentDatetime(""); setImageFile(null);
+      } catch (e: unknown) {
+        setSubmitError(e instanceof Error ? e.message : "Submission failed");
+      } finally { setSubmitting(false); }
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -411,12 +462,34 @@ export default function IncidentsPage() {
                     {c}
                   </button>
                 ))}
+                <button type="button" onClick={() => setCategory(STAFF_CONDUCT)} data-testid="category-staff-conduct"
+                  className={[
+                    "rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-150",
+                    conduct
+                      ? "border-rose-500/50 bg-rose-500/20 text-rose-100"
+                      : "border-rose-500/20 bg-rose-500/5 text-rose-200/80 hover:border-rose-400/40",
+                  ].join(" ")}>
+                  {STAFF_CONDUCT} (an employee&rsquo;s behaviour)
+                </button>
               </div>
             </div>
 
+            {conduct && (
+              <div className="space-y-2 rounded-xl border border-rose-500/25 bg-rose-500/5 p-3" data-testid="staff-conduct-panel">
+                <p className="text-sm text-rose-100">
+                  This goes to HR as a <span className="font-semibold">staff issue</span>, not to the operations team.
+                  HR decides whether a Notice to Explain is issued; you can follow it under NTE Cases.
+                </p>
+                <label className={T_LABEL}>Which employee *</label>
+                <StaffNamePicker value={aboutStaff} onChange={setAboutStaff} city={formCity}
+                  branch={branch || undefined} aria-label="Which employee" placeholder="Choose the employee" />
+              </div>
+            )}
+
             <div className="h-px bg-white/5" />
 
-            {/* Severity */}
+            {/* Severity -- an operations grade; HR weighs a staff issue itself. */}
+            {!conduct && (
             <div className="space-y-2">
               <label className={T_LABEL}>Severity</label>
               <div className="grid grid-cols-4 gap-2">
@@ -432,6 +505,7 @@ export default function IncidentsPage() {
                 ))}
               </div>
             </div>
+            )}
 
             <div className="h-px bg-white/5" />
 
@@ -439,7 +513,7 @@ export default function IncidentsPage() {
             <div className="space-y-1.5">
               <label className={T_LABEL}>Description *</label>
               <textarea className={`${TEXTAREA_CLASS} min-h-[110px]`}
-                placeholder="Describe the incident in detail…"
+                placeholder={conduct ? "What happened, when, and who saw it…" : "Describe the incident in detail…"}
                 value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
 

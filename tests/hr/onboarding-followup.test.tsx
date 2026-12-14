@@ -93,6 +93,22 @@ describe("Follow-up on the onboarding record", () => {
   });
 });
 
+describe("A plan made after the hire (yuejim, 2026-12-14)", () => {
+  it("does not call check-ins that were past before the plan existed overdue", async () => {
+    const late = {
+      ...PLAN,
+      schedule: [{ ...PLAN.schedule[0], state: "before_plan" }, PLAN.schedule[1]],
+      audit: { ...PLAN.audit, late_or_missed: [], before_plan: ["Day 1"] },
+    };
+    routes.push([/\/followup$/, "GET", () => [200, late]]);
+    const { default: FollowUpSection } = await import("@/app/admin/hr/onboarding/FollowUp");
+    render(<FollowUpSection onboardingId="ob1" />);
+    expect((await screen.findByTestId("followup-day1")).textContent).toMatch(/Before the plan was made/);
+    expect(screen.getByTestId("followup-day1").textContent).not.toMatch(/Overdue/);
+    expect(screen.getByTestId("followup-before-plan").textContent).toMatch(/Already past when this plan was made: Day 1/);
+  });
+});
+
 describe("Onboarding settings (kept by HR)", () => {
   it("lets NBI Clearance change city while it stays locked", async () => {
     const items = [{ item_key: "NBI_CLEARANCE", label: "NBI Clearance", category: "government", city: "all", active: true,

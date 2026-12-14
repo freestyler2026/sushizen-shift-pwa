@@ -43,7 +43,7 @@ type PolicyDoc = {
   acknowledged_count: number;
 };
 
-type AckEntry = { staff_name: string; acknowledged_at: string };
+type AckEntry = { staff_name: string; acknowledged_at: string; left?: boolean };
 type AckReport = {
   document_id: number;
   title: string;
@@ -53,6 +53,9 @@ type AckReport = {
   pending?: string[];
   pending_count?: number;
   expected_count?: number;
+  /** Of today's staff, and of people who have since left (2026-12-14). */
+  acknowledged_current?: number;
+  acknowledged_left?: number;
 };
 
 const CATEGORIES = ["Policy", "Memo", "Announcement", "Guideline", "SOP"];
@@ -311,7 +314,19 @@ function AckReportPanel({ doc, onClose }: { doc: PolicyDoc; onClose: () => void 
       {report && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className={BADGE_SUCCESS}><CheckCircle2 size={11} /> {total} Acknowledged</span>
+            {/* "36 acknowledged, 42 still to acknowledge" of 74 added up to 78: four
+                of the 36 had left. Counted against today's staff, the rest beside it. */}
+            <span className={BADGE_SUCCESS} data-testid="ack-current">
+              <CheckCircle2 size={11} />{" "}
+              {report.expected_count != null
+                ? `${report.acknowledged_current ?? total} of ${report.expected_count} acknowledged`
+                : `${total} Acknowledged`}
+            </span>
+            {!!report.acknowledged_left && (
+              <span className="text-xs text-zinc-500">
+                + {report.acknowledged_left} by people who have since left
+              </span>
+            )}
             {(report.pending_count ?? 0) > 0 && (
               <span className={BADGE_WARNING}>
                 {report.pending_count} still to acknowledge
@@ -346,6 +361,7 @@ function AckReportPanel({ doc, onClose }: { doc: PolicyDoc; onClose: () => void 
                   <span className="text-white flex items-center gap-2">
                     <CheckCircle2 size={13} className="text-emerald-400 flex-shrink-0" />
                     {a.staff_name}
+                    {a.left && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-400">Left</span>}
                   </span>
                   <span className="text-zinc-500 text-xs">{fmtDate(a.acknowledged_at)}</span>
                 </div>

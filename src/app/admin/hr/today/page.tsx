@@ -22,6 +22,8 @@ type TodayItem = {
   count: number | null;
   severity: "red" | "amber" | "unknown";
   href: string;
+  /** Each person the line is about, opening their own record (2026-12-14). */
+  people?: { name: string; href: string }[];
 };
 
 type Today = {
@@ -172,14 +174,28 @@ export default function HrTodayPage() {
             );
           }
 
+          const people = item.people || [];
           return (
-            <Link
-              key={item.key}
-              href={item.href}
-              className={`${GLASS_CARD} ${tone} block px-4 py-3.5 transition-colors`}
-            >
-              {body}
-            </Link>
+            <div key={item.key}>
+              <Link
+                href={item.href}
+                className={`${GLASS_CARD} ${tone} block px-4 py-3.5 transition-colors`}
+              >
+                {body}
+              </Link>
+              {/* Who the line is about, each opening their own record -- the line
+                  alone opened a list and left you to find them (yuejim, 2026-12-14). */}
+              {people.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 pl-9" data-testid={`people-${item.key}`}>
+                  {people.map((p) => (
+                    <Link key={p.href} href={p.href}
+                      className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-zinc-300 hover:border-violet-400/40 hover:text-white">
+                      {p.name}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
           );
         })}
       </div>

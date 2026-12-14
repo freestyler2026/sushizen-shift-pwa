@@ -150,6 +150,8 @@ type Monitor = {
   by_branch: Tally[];
   cash_drafts?: { count: number; oldest: string | null } | null;
   cases: Case[];
+  /** Open cases of people marked SEPARATED: not counted, closed with one click. */
+  left_cases?: Case[];
   closed: Closed[];
 };
 
@@ -179,6 +181,26 @@ const DUE_RULE: Record<StageKey, (d: Record<StageKey, number>) => string> = {
   formal: () => "Each formal step has its own legal deadline (NTE Management)",
 };
 
+/** The notice as a PDF (yuejim, 2026-12-14): as written, with its receipt and record. */
+async function downloadNotice(nteId: string, staffName: string): Promise<string> {
+  const auth = getAuth();
+  const res = await fetch(`/api/admin/nte/staff-records/${encodeURIComponent(nteId)}/letter`, {
+    headers: (auth ? getAuthHeaders(auth) : {}) as Record<string, string>,
+  });
+  if (!res.ok) return `Could not make the PDF (${res.status}).`;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `NTE_${staffName.replace(/[^A-Za-z0-9]+/g, "_")}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+  return "";
+}
+
+/** Issue Notice, opened on this request with its report in the form. */
+const issueHref = (requestId: string) =>
+  `/admin/employee-cases?tab=issue&request=${encodeURIComponent(requestId)}`;
+
 const OUTCOME_LABEL: Record<string, string> = {
   COACHING: "Coaching only — no notice",
   RECORD_ONLY: "Record only — no notice",
@@ -191,6 +213,7 @@ const OUTCOME_LABEL: Record<string, string> = {
   FINAL_WARNING: "Final written warning",
   SUSPENSION: "Suspension",
   DISMISSAL: "Dismissal process started",
+  SEPARATED: "Closed — the employee has left",
 };
 
 const ACK_LABEL: Record<string, string> = {
@@ -245,7 +268,7 @@ function NoticeDetail({
   canApproveReview: boolean;
   defaultDays: number;
   busy: string;
-  post: (path: string, body: object, done: string) => Promise<void>;
+  post: (path: string, body: object, done: string) => Promise<unknown>;
 }) {
   const base = `/api/admin/nte/staff-records/${c.nte_id}`;
   const [witness, setWitness] = useState("");
@@ -711,9 +734,9 @@ export default function NteMonitorPage() {
     if (ready) void load();
   }, [ready, load]);
 
-  const post = async (path: string, body: object, done: string) => {
+  const post = async (path: string, body: object, done: string): Promise<boolean> => {
     const auth = getAuth();
-    if (!auth) return;
+    if (!auth) return false;
     setBusy(path);
     setError("");
     setOk("");
@@ -727,8 +750,10 @@ export default function NteMonitorPage() {
       if (!res.ok) throw new Error((j as { detail?: string }).detail || `HTTP ${res.status}`);
       setOk(done);
       await load();
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy("");
     }
@@ -749,7 +774,14 @@ export default function NteMonitorPage() {
       return;
     }
     const label = config?.decisions.find((x) => x.key === d.decision)?.label || d.decision;
-    void post(`/api/admin/cases/requests/${c.request_id}/triage`, d, `${c.staff_name}: ${label}.`);
+    void post(`/api/admin/cases/requests/${c.request_id}/triage`, d, `${c.staff_name}: ${label}.`).then((done) => {
+      // Decided and handed to yourself: go straight to writing it (yuejim,
+      // 2026-12-14 -- the case went to "Waiting to be issued" and the notice
+      // had to be found again on another page).
+      if (done && d.decision === "NTE" && d.assigned_to && d.assigned_to.trim().toLowerCase() === me.trim().toLowerCase()) {
+        router.push(issueHref(c.request_id));
+      }
+    });
   };
 
   const all = data?.scope === "all";
@@ -840,6 +872,37 @@ export default function NteMonitorPage() {
               a decision or dismissed{data.cash_drafts.oldest ? ` — oldest from ${fmt(data.cash_drafts.oldest)}` : ""}.
               Sending one makes it a report here. <ChevronRight className="inline h-4 w-4" />
             </Link>
+          )}
+
+          {/* People who have left are not late on anything (Keven, 2026-12-14). Marking
+              them Separated closes their cases by itself; these are the ones left over
+              from before that, or marked some other way. */}
+          {!!data.left_cases?.length && (
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-zinc-300" data-testid="left-cases">
+              <p className="mb-2">
+                {data.left_cases.length} open case{data.left_cases.length === 1 ? "" : "s"} for people who have left —
+                not counted above.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {Array.from(new Set(data.left_cases.map((c) => `${c.city}|${c.staff_name}`))).map((k) => {
+                  const [c0, n] = k.split("|");
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      disabled={!!busy}
+                      className={`${SMALL_BUTTON} text-xs`}
+                      onClick={() =>
+                        void post("/api/admin/nte/close-for-separation", { staff_name: n, city: c0 || "manila" },
+                          `${n}: cases closed — the employee has left.`)
+                      }
+                    >
+                      Close {n}&rsquo;s cases — has left
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           {/* The stages — click one to list only its cases */}
@@ -1066,12 +1129,27 @@ export default function NteMonitorPage() {
                                   )}
                                   {all && c.kind !== "formal" && (
                                     <Link
-                                      href={`/admin/employee-cases?tab=${c.stage === "issue" ? "pending" : "history"}`}
+                                      href={c.stage === "issue" && c.request_id
+                                        ? issueHref(c.request_id)
+                                        : "/admin/employee-cases?tab=history"}
                                       className={`${SMALL_BUTTON} text-xs`}
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      {c.stage === "issue" ? "Issue it in Notice to Explain" : "Open in Case History"}
+                                      {c.stage === "issue" ? "Write and issue the notice" : "Open in Case History"}
                                     </Link>
+                                  )}
+                                  {all && c.nte_id && c.kind === "notice" && (
+                                    <button
+                                      type="button"
+                                      className={`${SMALL_BUTTON} text-xs`}
+                                      data-testid="download-notice"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void downloadNotice(c.nte_id, c.staff_name).then((m) => m && setError(m));
+                                      }}
+                                    >
+                                      Download NTE (PDF)
+                                    </button>
                                   )}
                                 </div>
                                 </div>
