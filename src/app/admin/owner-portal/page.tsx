@@ -291,7 +291,9 @@ type Adjustment = { id: number; month: string; key: string; label: string; amoun
 type HqLedger = {
   rows: CloseRow[]; adjustments: Adjustment[]; support: Support[]; year_tax_rates: Record<string, number>;
   payments: { id: number; month: string; amount: number; paid_on: string; reference: string }[];
-  kpi: { paid_to_date: number; due_not_paid: number };
+  // Planned, not paid (owner, 2026-12-16: paid once a quarter).
+  scheduled?: { id: number; month: string; amount: number; due_on: string; due_label: string; note: string }[];
+  kpi: { paid_to_date: number; due_not_paid: number; scheduled_total?: number };
   history: { id: number; month: string; revision: number; status: string; approved_by: string; published_by: string; superseded_by: string; reopen_reason: string }[];
 };
 const ADJ_KEYS = [
@@ -320,6 +322,7 @@ function MonthClose() {
   const [busy, setBusy] = useState(false);
   const [adj, setAdj] = useState({ month: "", key: "rent", amount: "", note: "", label: "" });
   const [pay, setPay] = useState({ month: "", amount: "", paid_on: "", reference: "" });
+  const [plan, setPlan] = useState({ month: "", amount: "", due_on: "", due_label: "" });
   const [tax, setTax] = useState({ fy: "2026", rate: "0.25", note: "" });
   const [sup, setSup] = useState({ kind: "fee_waiver", month_from: "", month_to: "", fees: [] as string[], staff_name: "", cost_key: "rent", amount: "", reason: "" });
 
@@ -393,7 +396,7 @@ function MonthClose() {
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-400">Paid to date {peso(data.kpi.paid_to_date)} · due, not yet paid {peso(data.kpi.due_not_paid)}. The month&apos;s line-by-line sheet is in the section below.</p>
+          <p className="text-xs text-slate-400">Paid to date {peso(data.kpi.paid_to_date)} · due, not yet paid {peso(data.kpi.due_not_paid)}{data.kpi.scheduled_total ? ` · planned ${peso(data.kpi.scheduled_total)}` : ""}. The month&apos;s line-by-line sheet is in the section below.</p>
 
           <form onSubmit={(e) => { e.preventDefault(); act({ ...sup }, "/api/admin/foco/support").then((ok) => ok && setSup({ ...sup, staff_name: "", reason: "" })); }}
             className="space-y-2 rounded-xl border border-sky-500/30 bg-sky-500/[0.05] p-4">
@@ -460,6 +463,25 @@ function MonthClose() {
                   <li key={p.id} className="flex items-start justify-between gap-2">
                     <span>{p.paid_on} · for {p.month} · {peso(p.amount)} · {p.reference}</span>
                     <button type="button" onClick={() => { const r = prompt("Why is this payment record voided?"); if (r) act({ reason: r }, `/api/admin/foco/payments/${p.id}/void`); }} className="text-red-300">Void</button>
+                  </li>
+                ))}
+              </ul>
+            </form>
+
+            <form onSubmit={(e) => { e.preventDefault(); act({ ...plan }, "/api/admin/foco/schedule").then((ok) => ok && setPlan({ month: "", amount: "", due_on: "", due_label: "" })); }}
+              className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-4" data-testid="plan-distribution">
+              <p className="text-sm font-semibold text-white">Plan a distribution</p>
+              <p className="text-xs text-slate-400">Distributions are paid once a quarter. The owner sees a planned payment as planned, with its date; it counts as paid only when the transfer is recorded above, which marks it paid.</p>
+              <SelectDark value={plan.month} onChange={(v) => setPlan({ ...plan, month: v })} options={published} placeholder="Month" aria-label="Month planned for" />
+              <input value={plan.amount} onChange={(e) => setPlan({ ...plan, amount: e.target.value })} placeholder="Amount (PHP)" inputMode="decimal" required className={`${input} w-full`} />
+              <input type="date" value={plan.due_on} onChange={(e) => setPlan({ ...plan, due_on: e.target.value })} required className={`${input} w-full`} aria-label="Planned date" />
+              <input value={plan.due_label} onChange={(e) => setPlan({ ...plan, due_label: e.target.value })} placeholder="As the owner reads it, e.g. 2027年1月中旬" className={`${input} w-full`} />
+              <button disabled={busy || !plan.month} className="rounded-lg bg-sky-500 px-3 py-1.5 text-sm font-semibold text-slate-950 disabled:opacity-40">Plan</button>
+              <ul className="space-y-1 pt-2 text-xs text-slate-400">
+                {(data.scheduled || []).map((p) => (
+                  <li key={p.id} className="flex items-start justify-between gap-2">
+                    <span>{p.due_label || p.due_on} ({p.due_on}) · for {p.month} · {peso(p.amount)}</span>
+                    <button type="button" onClick={() => { const r = prompt("Why is this planned payment cancelled?"); if (r) act({ reason: r }, `/api/admin/foco/schedule/${p.id}/cancel`); }} className="text-red-300">Cancel</button>
                   </li>
                 ))}
               </ul>

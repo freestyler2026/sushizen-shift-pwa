@@ -649,7 +649,9 @@ type Ledger = {
   };
   rows: LedgerRow[];
   payments: { id: number; month: string; amount: number; paid_on: string; reference: string }[];
-  kpi: { paid_to_date: number; recovery_rate: number | null; due_not_paid: number; last_month: string | null; buyout_reference: number | null };
+  // Planned payments (owner, 2026-12-16: paid once a quarter, e.g. October and November in mid-January).
+  scheduled?: { id: number; month: string; amount: number; due_on: string; due_label: string; note: string }[];
+  kpi: { paid_to_date: number; recovery_rate: number | null; due_not_paid: number; last_month: string | null; buyout_reference: number | null; scheduled_total?: number };
   fl: { month: string; fl_ratio: number | null; over: boolean; streak: number }[];
   // Months that have ended and are not closed yet, as they stand now (owner, 2026-10-31).
   preliminary?: Prelim[];
@@ -721,9 +723,28 @@ function LedgerTab({ store, onAuthError }: { store: string; onAuthError: (e: unk
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Card label="お支払い済みの分配" value={php(k.paid_to_date, 2)} sub={`${data.payments.length}回`} />
         <Card label="回収率" value={pct(k.recovery_rate)} sub="お支払い済み ÷ 出資額（ペソ）" />
-        <Card label="お支払い予定（未払い）" value={php(k.due_not_paid, 2)} sub="期中分配" />
+        <Card label="お支払い予定（未払い）" value={php(k.due_not_paid, 2)}
+          sub={(data.scheduled || []).length > 0 ? `${data.scheduled![0].due_label || data.scheduled![0].due_on}にお支払い予定` : "期中分配"} />
         <Card label="最新の確定月" value={k.last_month ? monthName(k.last_month) : "—"} />
       </div>
+
+      {(data.scheduled || []).length > 0 && (
+        <div className="rounded-xl border border-sky-400/30 bg-sky-400/[0.05] p-4 text-sm" data-testid="owner-scheduled">
+          <p className="font-semibold text-white">お支払いの予定</p>
+          <p className="mt-1 text-xs text-slate-400">分配は四半期ごとにまとめてお支払いします。お支払いが済むと「お支払い済みの分配」に移ります。</p>
+          <ul className="mt-2 space-y-1">
+            {data.scheduled!.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-slate-300">{monthName(p.month)}分 <span className="text-slate-500">・{p.due_label || p.due_on}</span></span>
+                <span className="tabular-nums font-semibold text-sky-200">{php(p.amount, 2)}</span>
+              </li>
+            ))}
+          </ul>
+          {data.scheduled!.length > 1 && (
+            <p className="mt-2 border-t border-white/10 pt-2 text-right text-xs text-slate-300">合計 <span className="font-semibold text-white tabular-nums">{php(k.scheduled_total || 0, 2)}</span></p>
+          )}
+        </div>
+      )}
 
       {(data.preliminary || []).length > 0 && (
         <div className="space-y-3">
