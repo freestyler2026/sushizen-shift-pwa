@@ -94,7 +94,7 @@ export default function GrabDiscountWatch() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm" data-testid="grab-discount-alerts">
+                <table className="w-full min-w-[680px] text-sm [&_th]:px-2 [&_td]:px-2 [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap" data-testid="grab-discount-alerts">
                   <thead>
                     <tr>
                       <th className={`${TABLE_HEADER} text-left`}>Day</th>
@@ -111,7 +111,7 @@ export default function GrabDiscountWatch() {
                       <tr key={a.id} className={TABLE_ROW}>
                         <td className={TABLE_CELL}>{a.day}</td>
                         <td className={TABLE_CELL}>{data.stores.find((s) => s.code === a.store_code)?.name || a.store_code}</td>
-                        <td className={`${TABLE_CELL} text-right tabular-nums text-red-300 font-semibold`}>{pct(a.rate)}</td>
+                        <td className={`${TABLE_CELL} text-right tabular-nums`}><span className="text-red-300 font-semibold">{pct(a.rate)}</span></td>
                         <td className={`${TABLE_CELL} text-right tabular-nums`}>{a.orders}</td>
                         <td className={TABLE_CELL}>
                           {a.high_orders}
@@ -140,7 +140,7 @@ export default function GrabDiscountWatch() {
           <div>
             <h3 className="text-sm font-semibold text-white mb-2">Last 30 days</h3>
             <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-              <table className="w-full text-sm" data-testid="grab-discount-days">
+              <table className="w-full min-w-[420px] text-sm [&_th]:px-2 [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap" data-testid="grab-discount-days">
                 <thead>
                   <tr>
                     <th className={`${TABLE_HEADER} text-left`}>Day</th>
@@ -158,7 +158,7 @@ export default function GrabDiscountWatch() {
                         return (
                           <td key={s.code} className={`${TABLE_CELL} text-right tabular-nums px-2 rounded ${cellClass(c, data.target_rate)}`}
                               title={c ? `${c.orders} orders · ${peso(c.store_discount)} of ${peso(c.order_value)}` : "no data"}>
-                            {c ? pct(c.rate) : "—"}
+                            <span className={c?.flagged ? "text-red-300" : c && c.rate > data.target_rate + 0.005 ? "text-amber-300" : ""}>{c ? pct(c.rate) : "—"}</span>
                             {c && <span className="ml-1 text-[11px] text-zinc-500">{c.orders}</span>}
                           </td>
                         );
