@@ -307,6 +307,7 @@ const SUPPORT_COST_KEYS = [
   ...ADJ_KEYS.slice(0, 10),
   { value: "food", label: "Food" },
   { value: "labor", label: "Store staff payroll" },
+  { value: "platform_fees", label: "GrabFood / foodpanda fees and discounts" },
 ];
 const STATUS_CHIP: Record<string, string> = {
   open: "border-slate-500/40 text-slate-300", approved: "border-amber-500/40 text-amber-200", published: "border-emerald-500/40 text-emerald-200",
