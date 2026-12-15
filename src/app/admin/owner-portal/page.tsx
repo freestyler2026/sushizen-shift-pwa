@@ -301,6 +301,13 @@ const ADJ_KEYS = [
   ["food", "Food (correction)"], ["packaging", "Packaging (correction)"], ["labor", "Store payroll (correction)"],
   ["platform_fees", "Platform fees (correction)"], ["other", "Other store cost"], ["sales_other", "Sales (correction)"],
 ].map(([value, label]) => ({ value, label }));
+// What the Company can pay part of: the lines the OS does not hold, food, and store payroll
+// (owner, 2026-12-15: half of Taft's November payroll rise). Same keys as the server's.
+const SUPPORT_COST_KEYS = [
+  ...ADJ_KEYS.slice(0, 10),
+  { value: "food", label: "Food" },
+  { value: "labor", label: "Store staff payroll" },
+];
 const STATUS_CHIP: Record<string, string> = {
   open: "border-slate-500/40 text-slate-300", approved: "border-amber-500/40 text-amber-200", published: "border-emerald-500/40 text-emerald-200",
 };
@@ -402,7 +409,7 @@ function MonthClose() {
                 </label>
               )) : sup.kind === "trainee_labor" ? <input value={sup.staff_name} onChange={(e) => setSup({ ...sup, staff_name: e.target.value })} placeholder="Staff name as in payroll" className={input} />
                 : <>
-                  <SelectDark value={sup.cost_key} onChange={(v) => setSup({ ...sup, cost_key: v })} aria-label="Cost line" options={ADJ_KEYS.slice(0, 10)} />
+                  <SelectDark value={sup.cost_key} onChange={(v) => setSup({ ...sup, cost_key: v })} aria-label="Cost line" options={SUPPORT_COST_KEYS} />
                   <input value={sup.amount} onChange={(e) => setSup({ ...sup, amount: e.target.value })} placeholder="PHP a month, without VAT" inputMode="decimal" className={input} />
                 </>}
             </div>
