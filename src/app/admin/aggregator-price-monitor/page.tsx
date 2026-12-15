@@ -14,6 +14,7 @@ import {
   Info,
 } from "lucide-react";
 import { getAuth } from "@/lib/auth";
+import GrabDiscountWatch from "./GrabDiscountWatch";
 import {
   GLASS_CARD,
   PRIMARY_BUTTON,
@@ -281,6 +282,9 @@ export default function AggregatorPriceMonitorPage() {
           Run Check Now
         </button>
       </div>
+
+      {/* What each Manila store actually paid as GrabFood discount (owner, 2026-12-15). */}
+      <GrabDiscountWatch />
 
       {/* City selector */}
       <div className={TAB_CONTAINER}>
