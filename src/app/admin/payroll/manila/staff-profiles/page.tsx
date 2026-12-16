@@ -7,7 +7,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { hasPayrollViewSalary, canEditPayrollSalary, getAuth } from "@/lib/auth";
+import { hasPayrollViewSalary, canEditPayrollSalary, canAccessPayrollAdmin, getAuth } from "@/lib/auth";
 import { SALARY_HIDDEN } from "@/lib/salary";
 import { GLASS_CARD, PRIMARY_BUTTON, INPUT_CLASS, SELECT_CLASS, TABLE_HEADER, TABLE_ROW, TABLE_CELL } from "@/lib/ui-tokens";
 import SelectDark from "@/components/SelectDark";
@@ -866,7 +866,12 @@ export default function StaffProfilesPage() {
   useEffect(() => {
     const auth = getAuth();
     const role = auth?.role ?? "";
-    if (!auth || (role !== "ADMIN" && role !== "HQ")) {
+    // The same gate as the Manila payroll page and the server
+    // (_admin_auth_check): the payroll channel, not the login role. Reading the
+    // role here sent the payroll officer (a STAFF login holding Payroll
+    // Officer) back to /week, though the server let him read and save
+    // (Peter, 2026-12-16).
+    if (!auth || !(role === "HQ" || canAccessPayrollAdmin(auth))) {
       router.replace("/week");
     }
   }, [router]);

@@ -8,7 +8,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { getAuth } from "@/lib/auth";
+import { getAuth, canAccessPayrollAdmin } from "@/lib/auth";
 import { GLASS_CARD, TAB_ACTIVE, TAB_INACTIVE, TAB_CONTAINER, PRIMARY_BUTTON } from "@/lib/ui-tokens";
 import SelectDark from "@/components/SelectDark";
 
@@ -287,7 +287,10 @@ export default function DtrUploadPage() {
   useEffect(() => {
     const auth = getAuth();
     const role = auth?.role ?? "";
-    if (!auth || (role !== "ADMIN" && role !== "HQ")) router.replace("/week");
+    // The payroll channel, as on the Manila payroll page and the server
+    // (_admin_auth_check), not the login role: the payroll officer is a STAFF
+    // login holding Payroll Officer (owner, 2026-12-16).
+    if (!auth || !(role === "HQ" || canAccessPayrollAdmin(auth))) router.replace("/week");
   }, [router]);
 
   const [periods, setPeriods]               = useState<Period[]>([]);
