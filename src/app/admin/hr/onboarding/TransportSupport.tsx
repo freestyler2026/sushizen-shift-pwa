@@ -25,12 +25,21 @@ type Rec = {
   staff_name: string; status: string; paid_on: string | null; method: string | null; reference: string | null;
   note: string; amount: number | null; recorded_by: string; recorded_at: string;
 };
+type Month = {
+  key: "month1" | "month2"; label: string; start: string; end: string;
+  state: "running" | "waiting_data" | "no_agreement" | "before_agreement" | "clean" | "breach" | "deducted" | "waived";
+  detail?: string; reasons?: string[]; judged_from?: string;
+  decision?: { status: string; amount: number | null; period_label: string | null; reason: string; decided_by: string };
+};
+type Period = { id: number; label: string; start: string; end: string };
 export type TsPerson = {
   staff_name: string; branch: string; hire_date: string | null; first_day: string | null;
   status: string; detail?: string; due?: string; days_overdue?: number; attempts: Attempt[]; record: Rec | null;
+  months?: Month[]; left?: boolean; agreement_acknowledged_on?: string | null;
 };
 export type TsOverview = {
   today: string; synced_to: string | null; counts: Record<string, number>; people: TsPerson[];
+  periods?: Period[]; agreement?: { id: number; title: string } | null;
   rules: { amount: number; summary: string; payer: string; follow_up: string[] };
 };
 
@@ -139,7 +148,91 @@ function PayForm({ person, today, onDone }: { person: TsPerson; today: string; o
   );
 }
 
-function Row({ p, today, onChanged }: { p: TsPerson; today: string; onChanged: (msg: string) => void }) {
+const MONTH_TEXT: Record<Month["state"], string> = {
+  running: "running", waiting_data: "waiting for payroll attendance", no_agreement: "not applied — no agreement",
+  before_agreement: "not applied — agreed after it", clean: "clean", breach: "breach — decide the ₱1,000",
+  deducted: "₱1,000 deducted", waived: "not deducted",
+};
+
+function MonthLine({ p, m, periods, onChanged }: { p: TsPerson; m: Month; periods: Period[]; onChanged: (msg: string) => void }) {
+  const [mode, setMode] = useState<"" | "deduct" | "waive">("");
+  const [periodId, setPeriodId] = useState(periods[0]?.id ? String(periods[0].id) : "");
+  const [reason, setReason] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const colour = m.state === "breach" ? "text-red-300" : m.state === "clean" ? "text-emerald-300"
+    : m.state === "deducted" ? "text-amber-300" : "text-zinc-400";
+
+  async function post(path: string, body: Record<string, unknown>, done: string) {
+    setErr(""); setBusy(true);
+    try {
+      await apiPost(path, { staff_name: p.staff_name, window: m.key, ...body });
+      setMode("");
+      onChanged(done);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="text-xs" data-testid={`ts-${m.key}`}>
+      <p className="text-zinc-400">
+        {m.label} {md(m.start)}–{md(m.end)}: <span className={colour}>{MONTH_TEXT[m.state]}</span>
+        {m.reasons && m.reasons.length > 0 && <span className="text-zinc-500"> — {m.reasons.join("; ")}</span>}
+        {m.detail && <span className="text-zinc-500"> — {m.detail}</span>}
+        {m.decision && (
+          <span className="text-zinc-500">
+            {" "}— {m.decision.status === "deducted" ? `in ${m.decision.period_label}` : m.decision.reason} · {m.decision.decided_by}
+          </span>
+        )}
+      </p>
+      {m.state === "breach" && !mode && (
+        <div className="mt-1 flex flex-wrap gap-2">
+          <button className={`${SMALL_BUTTON} text-amber-300`} onClick={() => setMode("deduct")}>Deduct ₱1,000</button>
+          <button className={SMALL_BUTTON} onClick={() => setMode("waive")}>Do not deduct</button>
+        </div>
+      )}
+      {mode === "deduct" && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <select className={INPUT_COMPACT_CLASS} aria-label="Payroll period" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
+            {periods.map((x) => <option key={x.id} value={x.id}>{x.label} ({md(x.start)}–{md(x.end)})</option>)}
+          </select>
+          <button className={`${SMALL_BUTTON} text-amber-300`} disabled={busy || !periodId}
+            onClick={() => void post("/api/admin/hr/onboarding/transport-support/deduction", { decision: "deduct", period_id: Number(periodId) },
+              `Deducted ₱1,000 from ${p.staff_name}`)}>
+            Add to payroll
+          </button>
+          <button className={SMALL_BUTTON} onClick={() => setMode("")}>Cancel</button>
+        </div>
+      )}
+      {mode === "waive" && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input className={`${INPUT_COMPACT_CLASS} min-w-[16rem] flex-1`} aria-label="Why not deducted"
+            placeholder="Why it is not deducted" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <button className={SMALL_BUTTON} disabled={busy}
+            onClick={() => void post("/api/admin/hr/onboarding/transport-support/deduction", { decision: "waive", reason },
+              `Not deducted: ${p.staff_name}`)}>
+            Save
+          </button>
+          <button className={SMALL_BUTTON} onClick={() => setMode("")}>Cancel</button>
+        </div>
+      )}
+      {(m.state === "deducted" || m.state === "waived") && (
+        <button className={`${SMALL_BUTTON} mt-1 text-xs`} disabled={busy}
+          onClick={() => { if (window.confirm(`Undo the ${m.label.toLowerCase()} decision for ${p.staff_name}?`)) {
+            void post("/api/admin/hr/onboarding/transport-support/deduction/undo", {}, `Undone: ${p.staff_name} ${m.label.toLowerCase()}`);
+          } }}>
+          Undo decision
+        </button>
+      )}
+      {err && <p className="text-red-400">{err}</p>}
+    </div>
+  );
+}
+
+function Row({ p, today, periods, onChanged }: { p: TsPerson; today: string; periods: Period[]; onChanged: (msg: string) => void }) {
   const [err, setErr] = useState("");
   async function undo() {
     if (!window.confirm(`Undo the record for ${p.staff_name}?`)) return;
@@ -171,6 +264,8 @@ function Row({ p, today, onChanged }: { p: TsPerson; today: string; onChanged: (
           {p.record.note ? ` — ${p.record.note}` : ""} · recorded by {p.record.recorded_by || "—"}
         </p>
       )}
+      {p.left && <p className="text-xs text-amber-300">Has left — anything owed goes through final pay.</p>}
+      {(p.months || []).map((m) => <MonthLine key={m.key} p={p} m={m} periods={periods} onChanged={onChanged} />)}
       {recorded ? (
         <button className={`${SMALL_BUTTON} text-xs`} onClick={() => void undo()}>Undo</button>
       ) : ["overdue", "due", "to_confirm", "not_eligible", "waiting_data", "running", "not_started"].includes(p.status) ? (
@@ -224,6 +319,17 @@ export default function TransportSupport({ city, onClose }: { city: string; onCl
                     {data.rules.follow_up.at(-1)} are told on Discord when somebody passes; once a payment is late,{" "}
                     {data.rules.follow_up.join(" and ")} are told every day until it is recorded.
                   </p>
+                  <p className={T_CAPTION}>
+                    After it is paid, an unexcused absence, 3 late arrivals or more than 60 minutes late in the rest of
+                    month 1, or in month 2, takes ₱1,000 back each time — only for someone who acknowledged the agreement
+                    in Company Policies, and only from that day. Payroll decides each one.
+                  </p>
+                  {!data.agreement && (
+                    <p className="text-xs text-amber-300" data-testid="ts-no-agreement">
+                      The Transport Support agreement is not in Company Policies yet, so nothing can be taken back. Publish it
+                      with &quot;Transport Support&quot; in the title and acknowledgement required.
+                    </p>
+                  )}
                 </div>
                 {GROUPS.map((g) => {
                   const people = data.people.filter((p) => p.status === g.key);
@@ -234,7 +340,7 @@ export default function TransportSupport({ city, onClose }: { city: string; onCl
                         {g.label} <span className={g.badge}>{people.length}</span>
                       </h3>
                       <ul className="divide-y divide-white/5">
-                        {people.map((p) => <Row key={p.staff_name} p={p} today={data.today} onChanged={changed} />)}
+                        {people.map((p) => <Row key={p.staff_name} p={p} today={data.today} periods={data.periods || []} onChanged={changed} />)}
                       </ul>
                     </section>
                   );

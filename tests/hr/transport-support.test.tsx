@@ -76,4 +76,38 @@ describe("Transport support", () => {
     fireEvent.click(within(running).getByText("Save"));
     expect(await within(running).findByText(/Say why it does not apply/)).toBeTruthy();
   });
+
+  it("payroll deducts a month-1 breach into the chosen period", async () => {
+    const paid = {
+      staff_name: "Dee Santos", branch: "CUB", hire_date: "2026-11-03", first_day: "2026-11-03", status: "paid",
+      attempts: [{ n: 1, start: "2026-11-03", end: "2026-11-16", due: "2026-11-18", state: "passed", reasons: [] }],
+      record: { staff_name: "Dee Santos", status: "paid", paid_on: "2026-11-18", method: "cash", reference: null, note: "",
+        amount: 2000, recorded_by: "Camilla Gadingan", recorded_at: "2026-12-18T02:00:00Z" },
+      months: [
+        { key: "month1", label: "Month 1", start: "2026-11-17", end: "2026-12-02", state: "breach",
+          reasons: ["Unexcused absence 1 day (11-25)"] },
+        { key: "month2", label: "Month 2", start: "2026-12-03", end: "2027-01-02", state: "running" },
+      ],
+    };
+    routes.push([/transport-support\?city=manila$/, "GET", () => [200, {
+      ...OV, people: [paid], periods: [{ id: 80, label: "2026-12-2H", start: "2026-12-11", end: "2026-12-25" }],
+      agreement: { id: 50, title: "New-Hire Transport Support Agreement" } }]]);
+    routes.push([/transport-support\/deduction$/, "POST", () => [200, {}]]);
+    render(<TransportSupport city="manila" onClose={() => {}} />);
+    const m1 = await screen.findByTestId("ts-month1");
+    expect(m1.textContent).toContain("breach");
+    expect(m1.textContent).toContain("11-25");
+    expect(screen.queryByTestId("ts-no-agreement")).toBeNull();
+    fireEvent.click(within(m1).getByText("Deduct ₱1,000"));
+    fireEvent.click(within(m1).getByText("Add to payroll"));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject(
+      { staff_name: "Dee Santos", window: "month1", decision: "deduct", period_id: 80 });
+  });
+
+  it("says the agreement is missing", async () => {
+    routes.push([/transport-support\?city=manila$/, "GET", () => [200, { ...OV, agreement: null }]]);
+    render(<TransportSupport city="manila" onClose={() => {}} />);
+    expect((await screen.findByTestId("ts-no-agreement")).textContent).toContain("not in Company Policies yet");
+  });
 });
