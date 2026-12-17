@@ -557,8 +557,12 @@ export default function PolicyDocsAdminPage() {
                     {doc.city !== "all" && (
                       <span className="text-[11px] text-zinc-500 bg-white/5 border border-white/10 px-2 py-0.5 rounded-full capitalize">{doc.city}</span>
                     )}
+                    {/* Peter, 2026-12-17: "Deadline passed" read as closed, so he asked for late
+                        acknowledgement to be allowed. It always was; the label now says so. */}
                     {isOverdue && doc.requires_acknowledgement && (
-                      <span className={BADGE_ERROR}><AlertCircle size={10} /> Deadline passed</span>
+                      <span className={BADGE_ERROR} title="Staff can still acknowledge this document in Company Policies.">
+                        <AlertCircle size={10} /> Deadline passed · still open
+                      </span>
                     )}
                   </div>
                   {doc.description && <p className="text-xs text-zinc-400 line-clamp-1">{doc.description}</p>}
