@@ -322,7 +322,6 @@ const ADMIN_ITEMS: NavItem[] = [
   { href: "/admin/procurement/receipt-log", label: "Receipt Log", icon: Receipt, adminOnly: true, match: "prefix" , cat: "pay" },
   { href: "/admin/cash-management", label: "Cash Management", icon: Banknote, adminOnly: true, match: "prefix" , cat: "pay" },
   { href: "/admin/meal-allowance", label: "Meal Allowance", icon: Banknote, adminOnly: true, match: "prefix" , cat: "pay" },
-  { href: "/admin/probation", label: "Probation", icon: UserCheck, adminOnly: true, match: "prefix" , cat: "hrlife" },
   { href: "/admin/hr/today", label: "HR Today", icon: Sunrise, adminOnly: true, match: "prefix" , cat: "hrlife" },
   // One entry, not two. "Notice to Explain" and "NTE Management" sat side by
   // side with names that gave no way to tell them apart: the first is the
