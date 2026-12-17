@@ -39,6 +39,7 @@ import ConsentRow from "./ConsentRow";
 import FollowUpSection from "./FollowUp";
 import OnboardingSettings from "./Settings";
 import EmployeeProfiles from "./Profiles";
+import TransportSupport from "./TransportSupport";
 import type { FuSummary } from "@/lib/onboarding-followup";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -901,10 +902,12 @@ export default function HrOnboardingPage() {
   const [showSettings, setShowSettings] = useState(false);
   // HR Today links here with ?tab=profiles when employees' changes wait for HR.
   const [showProfiles, setShowProfiles] = useState(false);
+  // New hires' PHP 2,000 after 14 clean days; HR Today links with ?tab=transport.
+  const [showTransport, setShowTransport] = useState(false);
   useEffect(() => {
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "profiles") {
-      setShowProfiles(true);
-    }
+    const tab = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
+    if (tab === "profiles") setShowProfiles(true);
+    if (tab === "transport") setShowTransport(true);
   }, []);
   const [followups, setFollowups] = useState<Record<string, FuSummary>>({});
   const [selectedRecord, setSelectedRecord] = useState<OnboardingRecord | null>(null);
@@ -1082,6 +1085,12 @@ export default function HrOnboardingPage() {
             Employee profiles
           </button>
           <button
+            onClick={() => setShowTransport(true)}
+            className={`${SECONDARY_BUTTON} flex items-center gap-2`}
+          >
+            Transport support
+          </button>
+          <button
             onClick={() => setShowSettings(true)}
             className={`${SECONDARY_BUTTON} flex items-center gap-2`}
           >
@@ -1171,6 +1180,7 @@ export default function HrOnboardingPage() {
 
       {showSettings && <OnboardingSettings onClose={() => setShowSettings(false)} />}
       {showProfiles && <EmployeeProfiles city={city} onClose={() => setShowProfiles(false)} />}
+      {showTransport && <TransportSupport city={city} onClose={() => setShowTransport(false)} />}
 
       {/* Detail panel */}
       {selectedRecord && (
