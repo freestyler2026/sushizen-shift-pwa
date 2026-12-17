@@ -29,6 +29,8 @@ export type Watch = {
   stores: { code: string; name: string; last_day: string }[];
   days: { day: string; stores: Record<string, Cell> }[];
   alerts: Alert[];
+  /** Stores whose GrabFood data has stopped (nothing for 3+ days): almost always an expired Grab login. */
+  stale?: { code: string; name: string; last_day: string; days_behind: number | null; session: string }[];
   recipients: string[];
 };
 
@@ -81,6 +83,20 @@ export default function GrabDiscountWatch() {
       {!data && !error && (
         <div className="flex items-center gap-2 text-sm opacity-60">
           <RefreshCw className="w-4 h-4 animate-spin" /> Loading…
+        </div>
+      )}
+
+      {data && (data.stale?.length ?? 0) > 0 && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200 space-y-1" data-testid="grab-data-stale">
+          <p className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4" /> GrabFood data has stopped
+          </p>
+          <p>
+            {data.stale!.map((s) => `${s.name} (last ${s.last_day || "none"})`).join(", ")}. The Grab Merchant login
+            for {data.stale!.length === 1 ? "this store" : "these stores"} has most likely expired, so the days below
+            stop there and nothing new is checked. HQ is told on Discord once a day until it is renewed. Run Check Now
+            does not fetch this data.
+          </p>
         </div>
       )}
 

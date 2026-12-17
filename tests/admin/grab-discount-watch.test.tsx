@@ -25,6 +25,7 @@ global.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => 
   alerts: [{ id: 1, store_code: "TAFT", day: "2026-11-18", orders: 127, order_value: 188277, store_discount: 139094,
              rate: 0.7388, high_orders: 119, first_high_at: "2026-11-18 10:02:00", last_high_at: "2026-11-18 22:41:00",
              excess_discount: 44956, notified_at: "2026-12-15 15:00:00+00:00", notify_error: "recorded without a message" }],
+  stale: [{ code: "TAFT", name: "Taft", last_day: "2026-12-12", days_behind: 4, session: "taft" }],
   recipients: ["Ayako Nishimura", "Yukihiro Nishimura", "Yuri Yamada", "Yusuke Uejima"],
 }) } as Response)) as unknown as typeof fetch;
 
@@ -39,5 +40,13 @@ describe("GrabFood store-funded discount", () => {
     const red = within(days).getAllByText("73.9%")[0].closest("td");
     expect(red?.className).toContain("bg-red-500/15");
     expect(screen.getByTestId("grab-discount-recipients").textContent).toContain("Yusuke Uejima");
+  });
+
+  // yuejim, 2026-12-16: the days stopped at 12-13 and Run Check Now did not move them.
+  it("says when the data has stopped, and that Run Check Now does not fetch it", async () => {
+    render(<GrabDiscountWatch />);
+    const banner = await screen.findByTestId("grab-data-stale");
+    expect(banner.textContent).toContain("Taft (last 2026-12-12)");
+    expect(banner.textContent).toContain("Run Check Now");
   });
 });
