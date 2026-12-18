@@ -18,7 +18,7 @@ export default function ProbationRetired() {
       <div className={`${GLASS_CARD} space-y-3 p-5 text-sm text-zinc-300`} data-testid="probation-retired">
         <p>
           The new-hire PHP 2,000 is now in <strong className="text-white">HR Onboarding → Transport support</strong>.
-          It is judged from payroll attendance: the first 14 days from the first clock-in, with one more try on the next 14.
+          It is judged from payroll attendance: the first 14 days from the first clock-in, with no lateness and no unexcused absence (one try only).
           HR records each payment there, and payroll decides any PHP 1,000 taken back in month 1 or month 2.
         </p>
         <p className="text-zinc-400">

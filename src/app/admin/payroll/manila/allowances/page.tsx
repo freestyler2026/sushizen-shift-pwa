@@ -635,7 +635,7 @@ export default function ManilaAllowancesPage() {
       {monthIsV2 ? (
         <p className="text-xs text-zinc-600">
           Meal allowance: ₱50 for every day worked. A shift under 6 hours (punch span minus the scheduled break) does not
-          count as a day; 15 minutes short or less still counts, and a day the company shortened (2026-12-15, Christmas party) counts in full. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from 2026-12-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
+          count as a day; 15 minutes short or less still counts, and a day the company shortened (2026-12-15, Christmas party) counts in full. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from the December 20 payout, work from 2026-11-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
           <br />
           Perfect attendance ₱500, lost by: any absence without pay, being late twice or more, more than 30 minutes
           late in total, an unapproved shift change, or no advance notice of tardiness — the last must be flagged
