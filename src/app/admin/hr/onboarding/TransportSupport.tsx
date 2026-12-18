@@ -8,6 +8,9 @@
  * from the payroll attendance and says who to pay; this is where the payment, or the
  * reason it does not apply, is recorded. Camilla and Peter are told on Discord when
  * somebody passes, and Yusuke and Peter every day once a payment is late.
+ *
+ * 2026-12-18 (Ayako / owner): no late arrival at all, one try only, and the ₱1,000
+ * taken back for a breach comes off a Meal Allowance payout -- never the salary.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -29,9 +32,12 @@ type Month = {
   key: "month1" | "month2"; label: string; start: string; end: string;
   state: "running" | "waiting_data" | "no_agreement" | "before_agreement" | "clean" | "breach" | "deducted" | "waived";
   detail?: string; reasons?: string[]; judged_from?: string;
-  decision?: { status: string; amount: number | null; period_label: string | null; reason: string; decided_by: string };
+  decision?: {
+    status: string; amount: number | null; period_label: string | null; payout_month?: string | null;
+    reason: string; decided_by: string;
+  };
 };
-type Period = { id: number; label: string; start: string; end: string };
+type Payout = { month: string; pay_date: string; label: string };
 export type TsPerson = {
   staff_name: string; branch: string; hire_date: string | null; first_day: string | null;
   status: string; detail?: string; due?: string; days_overdue?: number; attempts: Attempt[]; record: Rec | null;
@@ -39,7 +45,7 @@ export type TsPerson = {
 };
 export type TsOverview = {
   today: string; synced_to: string | null; counts: Record<string, number>; people: TsPerson[];
-  periods?: Period[]; agreement?: { id: number; title: string } | null;
+  payouts?: Payout[]; agreement?: { id: number; title: string } | null;
   rules: { amount: number; summary: string; payer: string; follow_up: string[] };
 };
 
@@ -51,7 +57,7 @@ const GROUPS: { key: string; label: string; badge: string }[] = [
   { key: "waiting_data", label: "14 days done — waiting for payroll attendance", badge: BADGE_INFO },
   { key: "running", label: "In their 14 days", badge: BADGE_INFO },
   { key: "not_started", label: "No clock-in yet", badge: BADGE_INFO },
-  { key: "not_eligible", label: "Missed both 14-day windows", badge: BADGE_INFO },
+  { key: "not_eligible", label: "Did not pass the first 14 days", badge: BADGE_INFO },
   { key: "paid", label: "Paid", badge: BADGE_SUCCESS },
   { key: "not_applicable", label: "Does not apply", badge: BADGE_INFO },
 ];
@@ -67,7 +73,7 @@ function AttemptLine({ a }: { a: Attempt }) {
       : <span className="text-zinc-400">waiting for attendance</span>;
   return (
     <p className="text-xs text-zinc-400">
-      {a.n === 1 ? "First 14 days" : "Second try"} {md(a.start)}–{md(a.end)}: {state}
+      {a.n === 1 ? "First 14 days" : "Second try (before 2026-12-18)"} {md(a.start)}–{md(a.end)}: {state}
       {a.reasons && a.reasons.length > 0 && <span className="text-zinc-500"> — {a.reasons.join("; ")}</span>}
     </p>
   );
@@ -154,9 +160,9 @@ const MONTH_TEXT: Record<Month["state"], string> = {
   deducted: "₱1,000 deducted", waived: "not deducted",
 };
 
-function MonthLine({ p, m, periods, onChanged }: { p: TsPerson; m: Month; periods: Period[]; onChanged: (msg: string) => void }) {
+function MonthLine({ p, m, payouts, onChanged }: { p: TsPerson; m: Month; payouts: Payout[]; onChanged: (msg: string) => void }) {
   const [mode, setMode] = useState<"" | "deduct" | "waive">("");
-  const [periodId, setPeriodId] = useState(periods[0]?.id ? String(periods[0].id) : "");
+  const [payout, setPayout] = useState(payouts[0]?.month || "");
   const [reason, setReason] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -184,7 +190,9 @@ function MonthLine({ p, m, periods, onChanged }: { p: TsPerson; m: Month; period
         {m.detail && <span className="text-zinc-500"> — {m.detail}</span>}
         {m.decision && (
           <span className="text-zinc-500">
-            {" "}— {m.decision.status === "deducted" ? `in ${m.decision.period_label}` : m.decision.reason} · {m.decision.decided_by}
+            {" "}— {m.decision.status === "deducted"
+              ? (m.decision.payout_month ? `from the Meal Allowance of ${m.decision.payout_month}` : `in ${m.decision.period_label}`)
+              : m.decision.reason} · {m.decision.decided_by}
           </span>
         )}
       </p>
@@ -196,13 +204,13 @@ function MonthLine({ p, m, periods, onChanged }: { p: TsPerson; m: Month; period
       )}
       {mode === "deduct" && (
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <select className={INPUT_COMPACT_CLASS} aria-label="Payroll period" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
-            {periods.map((x) => <option key={x.id} value={x.id}>{x.label} ({md(x.start)}–{md(x.end)})</option>)}
+          <select className={INPUT_COMPACT_CLASS} aria-label="Meal Allowance payout" value={payout} onChange={(e) => setPayout(e.target.value)}>
+            {payouts.map((x) => <option key={x.month} value={x.month}>{x.label}</option>)}
           </select>
-          <button className={`${SMALL_BUTTON} text-amber-300`} disabled={busy || !periodId}
-            onClick={() => void post("/api/admin/hr/onboarding/transport-support/deduction", { decision: "deduct", period_id: Number(periodId) },
-              `Deducted ₱1,000 from ${p.staff_name}`)}>
-            Add to payroll
+          <button className={`${SMALL_BUTTON} text-amber-300`} disabled={busy || !payout}
+            onClick={() => void post("/api/admin/hr/onboarding/transport-support/deduction", { decision: "deduct", payout_month: payout },
+              `₱1,000 comes off ${p.staff_name}'s Meal Allowance`)}>
+            Take from Meal Allowance
           </button>
           <button className={SMALL_BUTTON} onClick={() => setMode("")}>Cancel</button>
         </div>
@@ -232,7 +240,7 @@ function MonthLine({ p, m, periods, onChanged }: { p: TsPerson; m: Month; period
   );
 }
 
-function Row({ p, today, periods, onChanged }: { p: TsPerson; today: string; periods: Period[]; onChanged: (msg: string) => void }) {
+function Row({ p, today, payouts, onChanged }: { p: TsPerson; today: string; payouts: Payout[]; onChanged: (msg: string) => void }) {
   const [err, setErr] = useState("");
   async function undo() {
     if (!window.confirm(`Undo the record for ${p.staff_name}?`)) return;
@@ -265,7 +273,7 @@ function Row({ p, today, periods, onChanged }: { p: TsPerson; today: string; per
         </p>
       )}
       {p.left && <p className="text-xs text-amber-300">Has left — anything owed goes through final pay.</p>}
-      {(p.months || []).map((m) => <MonthLine key={m.key} p={p} m={m} periods={periods} onChanged={onChanged} />)}
+      {(p.months || []).map((m) => <MonthLine key={m.key} p={p} m={m} payouts={payouts} onChanged={onChanged} />)}
       {recorded ? (
         <button className={`${SMALL_BUTTON} text-xs`} onClick={() => void undo()}>Undo</button>
       ) : ["overdue", "due", "to_confirm", "not_eligible", "waiting_data", "running", "not_started"].includes(p.status) ? (
@@ -321,12 +329,13 @@ export default function TransportSupport({ city, onClose }: { city: string; onCl
                   </p>
                   <p className={T_CAPTION}>
                     After it is paid, an unexcused absence, 3 late arrivals or more than 60 minutes late in the rest of
-                    month 1, or in month 2, takes ₱1,000 back each time — only for someone who acknowledged the agreement
-                    in Company Policies, and only from that day. Payroll decides each one.
+                    month 1, or in month 2, takes ₱1,000 back each time from the Meal Allowance (never the salary) — only
+                    for someone who acknowledged the policy in Company Policies, and only from that day. Payroll decides
+                    each one.
                   </p>
                   {!data.agreement && (
                     <p className="text-xs text-amber-300" data-testid="ts-no-agreement">
-                      The Transport Support agreement is not in Company Policies yet, so nothing can be taken back. Publish it
+                      The Transport Support policy is not in Company Policies yet, so nothing can be taken back. Publish it
                       with &quot;Transport Support&quot; in the title and acknowledgement required.
                     </p>
                   )}
@@ -340,7 +349,7 @@ export default function TransportSupport({ city, onClose }: { city: string; onCl
                         {g.label} <span className={g.badge}>{people.length}</span>
                       </h3>
                       <ul className="divide-y divide-white/5">
-                        {people.map((p) => <Row key={p.staff_name} p={p} today={data.today} periods={data.periods || []} onChanged={changed} />)}
+                        {people.map((p) => <Row key={p.staff_name} p={p} today={data.today} payouts={data.payouts || []} onChanged={changed} />)}
                       </ul>
                     </section>
                   );

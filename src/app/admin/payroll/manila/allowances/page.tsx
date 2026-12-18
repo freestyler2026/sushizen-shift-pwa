@@ -85,6 +85,10 @@ interface AllowanceItem {
   pa_eligible: boolean;
   pa_disqualify_reasons: string;
   pa_amount: number | null;
+  // New-hire transport support (2026-12-18): the ₱1,000 taken back for a breach
+  // comes off the meal allowance, never the pay. Absent on older rows.
+  transport_return_amount?: number | null;
+  transport_return_note?: string | null;
   total_amount: number | null;
   override_note: string;
   computed_at: string;
@@ -262,6 +266,11 @@ export default function ManilaAllowancesPage() {
     !(cutoff === 1 ? it.cutoff1_eligible : it.cutoff2_eligible) &&
     !(cutoff === 1 ? it.cutoff1_disqualify_reasons : it.cutoff2_disqualify_reasons);
 
+  // A new hire's first 14 days carry the transport support instead of the meal
+  // allowance (2026-12-18); the engine says how many days came off in the reasons.
+  const welcomeNote = (reasons?: string | null) =>
+    (reasons || "").split("; ").find(r => r.includes("first 14 days")) || "";
+
   // The footer states the rules, so it has to say which set the shown month ran under.
   const monthIsV2 = items.length > 0 && items.every(isV2);
   const paCount = items.filter(it => it.pa_eligible).length;
@@ -424,6 +433,9 @@ export default function ManilaAllowancesPage() {
                                   {isV2(it) && (it.cutoff1_short_days ?? 0) > 0 && (
                                     <span className="text-amber-400/80"> (−{it.cutoff1_short_days}d short)</span>
                                   )}
+                                  {welcomeNote(it.cutoff1_disqualify_reasons) && (
+                                    <span className="block text-amber-400/80">{welcomeNote(it.cutoff1_disqualify_reasons)}</span>
+                                  )}
                                 </span>
                               )}
                             </>
@@ -451,6 +463,9 @@ export default function ManilaAllowancesPage() {
                                   {isV2(it) && (it.cutoff2_short_days ?? 0) > 0 && (
                                     <span className="text-amber-400/80"> (−{it.cutoff2_short_days}d short)</span>
                                   )}
+                                  {welcomeNote(it.cutoff2_disqualify_reasons) && (
+                                    <span className="block text-amber-400/80">{welcomeNote(it.cutoff2_disqualify_reasons)}</span>
+                                  )}
                                 </span>
                               )}
                             </>
@@ -470,6 +485,11 @@ export default function ManilaAllowancesPage() {
 
                       <td className="px-4 py-3 text-right font-semibold text-zinc-100">
                         {fmtTotal(it.total_amount)}
+                        {Number(it.transport_return_amount || 0) > 0 && (
+                          <span className="block text-[10px] font-normal text-amber-300" data-testid="transport-return">
+                            incl. −{fmtTotal(Number(it.transport_return_amount))} transport support
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-zinc-500 text-xs">{isExpanded ? "▲" : "▼"}</td>
                     </tr>
@@ -579,6 +599,11 @@ export default function ManilaAllowancesPage() {
                               </div>
                             </div>
                           </div>
+                          {it.transport_return_note && (
+                            <p className="mt-3 text-xs text-amber-300">
+                              {it.transport_return_note} — taken off the meal allowance (HR Onboarding → Transport support).
+                            </p>
+                          )}
                           {it.override_note && (
                             <p className="mt-3 text-xs text-amber-400">Note: {it.override_note}</p>
                           )}
@@ -599,7 +624,7 @@ export default function ManilaAllowancesPage() {
       {monthIsV2 ? (
         <p className="text-xs text-zinc-600">
           Meal allowance: ₱50 for every day worked. A shift under 6 hours (punch span minus the scheduled break) does not
-          count as a day; 15 minutes short or less still counts. Back Office staff hired after the policy change do not receive it. Nothing else removes it.
+          count as a day; 15 minutes short or less still counts. Back Office staff hired after the policy change do not receive it. A new hire's first 14 days (from 2026-12-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
           <br />
           Perfect attendance ₱500, lost by: any absence without pay, being late twice or more, more than 30 minutes
           late in total, an unapproved shift change, or no advance notice of tardiness — the last must be flagged

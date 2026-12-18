@@ -77,7 +77,7 @@ describe("Transport support", () => {
     expect(await within(running).findByText(/Say why it does not apply/)).toBeTruthy();
   });
 
-  it("payroll deducts a month-1 breach into the chosen period", async () => {
+  it("payroll takes a month-1 breach off the chosen Meal Allowance payout", async () => {
     const paid = {
       staff_name: "Dee Santos", branch: "CUB", hire_date: "2026-11-03", first_day: "2026-11-03", status: "paid",
       attempts: [{ n: 1, start: "2026-11-03", end: "2026-11-16", due: "2026-11-18", state: "passed", reasons: [] }],
@@ -90,8 +90,10 @@ describe("Transport support", () => {
       ],
     };
     routes.push([/transport-support\?city=manila$/, "GET", () => [200, {
-      ...OV, people: [paid], periods: [{ id: 80, label: "2026-12-2H", start: "2026-12-11", end: "2026-12-25" }],
-      agreement: { id: 50, title: "New-Hire Transport Support Agreement" } }]]);
+      ...OV, people: [paid],
+      payouts: [{ month: "2026-12", pay_date: "2026-12-20", label: "Meal Allowance paid Dec 20" },
+                { month: "2027-01", pay_date: "2027-01-20", label: "Meal Allowance paid Jan 20" }],
+      agreement: { id: 50, title: "New-Hire Transport Support Policy" } }]]);
     routes.push([/transport-support\/deduction$/, "POST", () => [200, {}]]);
     render(<TransportSupport city="manila" onClose={() => {}} />);
     const m1 = await screen.findByTestId("ts-month1");
@@ -99,10 +101,11 @@ describe("Transport support", () => {
     expect(m1.textContent).toContain("11-25");
     expect(screen.queryByTestId("ts-no-agreement")).toBeNull();
     fireEvent.click(within(m1).getByText("Deduct ₱1,000"));
-    fireEvent.click(within(m1).getByText("Add to payroll"));
+    fireEvent.change(within(m1).getByLabelText("Meal Allowance payout"), { target: { value: "2027-01" } });
+    fireEvent.click(within(m1).getByText("Take from Meal Allowance"));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject(
-      { staff_name: "Dee Santos", window: "month1", decision: "deduct", period_id: 80 });
+      { staff_name: "Dee Santos", window: "month1", decision: "deduct", payout_month: "2027-01" });
   });
 
   it("says the agreement is missing", async () => {
