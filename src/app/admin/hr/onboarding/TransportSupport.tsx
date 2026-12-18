@@ -138,7 +138,11 @@ function PayForm({ person, today, onDone }: { person: TsPerson; today: string; o
               value={reference} onChange={(e) => setReference(e.target.value)} />
           )}
         </div>
-      ) : null}
+      ) : (
+        <p className="text-xs text-zinc-400" data-testid="ts-na-meal">
+          Their first 14 days then get the Meal Allowance like anyone else, since no {peso(2000)} takes its place.
+        </p>
+      )}
       <input className={`${INPUT_COMPACT_CLASS} w-full`} aria-label="Note"
         placeholder={mode === "na" ? "Why it does not apply (for example: office staff, rehire)"
           : passed ? "Note (optional)" : "Why it was paid although the attendance does not pass"}
