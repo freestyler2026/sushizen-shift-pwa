@@ -362,6 +362,199 @@ function V2ResponseForm({
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+// ─── Improvement periods this person watches (yuejim, 2026-12-18) ─────────────
+// After an NTE, one person from the store and one from HR watch whether it gets
+// better: they write what they see, and at the end say how it went. HR approves.
+
+type Watching = {
+  id: string;
+  staff_name: string;
+  issued_date: string;
+  notice: string;
+  outcome: string;
+  detail: string;
+  status: "MONITORING" | "REVIEW_PROPOSED";
+  from: string | null;
+  until: string | null;
+  round: number;
+  responsible: string;
+  hr_responsible: string;
+  targets: string;
+  review: { result: string; label: string; note: string; by: string } | null;
+  returned_note: string;
+  attendance: {
+    from: string; to: string; synced_through: string | null; worked: number;
+    late: { date: string; minutes: number }[]; absent: string[];
+  } | null;
+  notes: { id: string; note: string; created_by: string; created_at: string }[];
+};
+
+const REVIEW_CHOICES = [
+  { key: "IMPROVED", label: "Improved — close the case" },
+  { key: "PARTIAL", label: "Partly improved — extend the period" },
+  { key: "NOT_IMPROVED", label: "Not improved — a new report for further action" },
+];
+
+function WatchingCard({ w, authHeaders, onSaved }: {
+  w: Watching;
+  authHeaders: () => Record<string, string>;
+  onSaved: () => void;
+}) {
+  const [note, setNote] = useState("");
+  const [result, setResult] = useState("");
+  const [rNote, setRNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const post = async (path: string, body: object, msg: string) => {
+    setBusy(true); setErr(""); setDone("");
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((d as { detail?: string }).detail || `HTTP ${res.status}`);
+      setDone(msg);
+      onSaved();
+      return true;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const ended = !!w.until && w.until <= today;
+  const a = w.attendance;
+  return (
+    <div className={`${GLASS_CARD} space-y-3 p-4`} data-testid="watching-card">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-base font-semibold text-white">{w.staff_name}</p>
+          <p className={T_CAPTION}>
+            {w.outcome} · notice of {w.issued_date}
+            {w.round > 1 ? ` · round ${w.round}` : ""}
+          </p>
+        </div>
+        <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${ended ? "bg-amber-500/15 text-amber-300" : "bg-sky-500/15 text-sky-300"}`}>
+          {w.status === "REVIEW_PROPOSED" ? "Review waiting for HR" : ended ? `Ended ${w.until} — record how it went` : `Until ${w.until}`}
+        </span>
+      </div>
+      <div>
+        <p className={T_LABEL}>Targets</p>
+        <p className="whitespace-pre-wrap text-sm text-zinc-200">{w.targets}</p>
+      </div>
+      <p className={T_CAPTION}>Watching: store — {w.responsible} · HR — {w.hr_responsible || "—"}</p>
+      <details className="text-xs text-zinc-400">
+        <summary className="cursor-pointer">The notice</summary>
+        <p className="mt-1 whitespace-pre-wrap">{w.notice}</p>
+        {w.detail && <p className="mt-1">Decision: {w.detail}</p>}
+      </details>
+      {a && (
+        <div className="rounded-lg border border-white/10 bg-black/20 p-2 text-xs text-zinc-300">
+          <p>
+            Attendance {a.from} – {a.to}: {a.worked} day(s) worked · late {a.late.length}×
+            {a.late.length ? ` (${a.late.map((l) => `${l.date} ${l.minutes}m`).join(", ")})` : ""} · unexcused absence {a.absent.length}
+            {a.absent.length ? ` (${a.absent.join(", ")})` : ""}
+          </p>
+          {a.synced_through && <p className="mt-0.5 text-[11px] text-zinc-500">Synced through {a.synced_through}.</p>}
+        </div>
+      )}
+      <div className="space-y-1">
+        <p className={T_LABEL}>Notes during the period</p>
+        {w.notes.length === 0 && <p className={T_CAPTION}>Nothing written yet.</p>}
+        {w.notes.map((n) => (
+          <p key={n.id} className="text-xs text-zinc-300">
+            <span className="text-zinc-500">{n.created_at.slice(0, 10)} · {n.created_by}:</span> {n.note}
+          </p>
+        ))}
+        {w.status === "MONITORING" && (
+          <div className="flex gap-2">
+            <input
+              className={`${TEXTAREA_CLASS} min-w-0 flex-1 py-2 text-sm`}
+              placeholder="What you saw — e.g. on time all week"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <button type="button" className={`${SECONDARY_BUTTON} text-sm`} disabled={busy || !note.trim()}
+              onClick={async () => {
+                if (await post(`/api/store/conduct/improvement/${w.id}/note`, { note }, "Note saved.")) setNote("");
+              }}>
+              Add note
+            </button>
+          </div>
+        )}
+      </div>
+      {w.returned_note && w.status === "MONITORING" && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2 text-xs text-amber-200">
+          HR sent the review back: {w.returned_note}
+        </p>
+      )}
+      {w.status === "MONITORING" && (
+        <div className="space-y-2 rounded-lg border border-white/10 p-3">
+          <p className={T_LABEL}>How did it go?{ended ? "" : " (you can record it once you are sure)"}</p>
+          <div className="grid gap-2">
+            {REVIEW_CHOICES.map((r) => (
+              <label key={r.key} className="flex items-center gap-2 text-sm text-zinc-200">
+                <input type="radio" name={`review-${w.id}`} checked={result === r.key} onChange={() => setResult(r.key)} />
+                {r.label}
+              </label>
+            ))}
+          </div>
+          <textarea
+            className={TEXTAREA_CLASS}
+            rows={2}
+            placeholder={result && result !== "IMPROVED" ? "What is still not right (required)" : "Comment (optional)"}
+            value={rNote}
+            onChange={(e) => setRNote(e.target.value)}
+          />
+          <button type="button" className={PRIMARY_BUTTON}
+            disabled={busy || !result || (result !== "IMPROVED" && !rNote.trim())}
+            onClick={() => void post(`/api/store/conduct/improvement/${w.id}/review`, { result, note: rNote },
+              "Saved — HR approves it next.")}>
+            Save review
+          </button>
+        </div>
+      )}
+      {w.review && (
+        <p className="text-sm text-zinc-200">
+          {w.review.label} — by {w.review.by}{w.review.note ? `: ${w.review.note}` : ""}
+        </p>
+      )}
+      {err && <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">{err}</p>}
+      {done && <p className="text-xs text-emerald-400">{done}</p>}
+    </div>
+  );
+}
+
+function WatchingSection({ authHeaders }: { authHeaders: () => Record<string, string> }) {
+  const [items, setItems] = useState<Watching[]>([]);
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/store/conduct/improvement", { headers: authHeaders(), cache: "no-store" });
+      if (!res.ok) return;
+      const d = (await res.json()) as { cases?: Watching[] };
+      setItems(Array.isArray(d.cases) ? d.cases : []);
+    } catch { /* the page works without it */ }
+  }, [authHeaders]);
+  useEffect(() => { void load(); }, [load]);
+  if (items.length === 0) return null;
+  return (
+    <div className="space-y-3" data-testid="watching-section">
+      <div>
+        <p className={T_SECTION}>Improvement periods you are watching</p>
+        <p className={T_CAPTION}>
+          After a notice, you and HR check whether it gets better. Write what you see; when the period ends, say how it went.
+        </p>
+      </div>
+      {items.map((w) => <WatchingCard key={w.id} w={w} authHeaders={authHeaders} onSaved={() => void load()} />)}
+    </div>
+  );
+}
+
 export default function MyNtePage() {
   const router = useRouter();
   const [notices, setNotices] = useState<NteRecord[]>([]);
@@ -472,6 +665,9 @@ export default function MyNtePage() {
           Refresh
         </button>
       </div>
+
+      {/* Improvement periods this person watches (only shown when there are any). */}
+      {accessReady && <WatchingSection authHeaders={authHeaders} />}
 
       {/* Error */}
       {error && (

@@ -46,17 +46,26 @@ beforeEach(() => {
 afterEach(() => window.history.replaceState({}, "", "/"));
 
 describe("Issuing an approved request", () => {
-  it("opens Issue Notice with the report in it, and issues it as that request", async () => {
+  it("opens Issue Notice with the report beside an empty box, and issues it as that request", async () => {
     window.history.replaceState({}, "", "/admin/employee-cases?tab=issue&request=r1");
     render(<EmployeeCasesPage />);
     const banner = await screen.findByTestId("issue-for-request", {}, { timeout: 5000 });
     expect(banner.textContent).toMatch(/Writing the notice for the report on Wallen Galasinao by Yusuke Uejima/);
     // Assigned HR, not one of the three deciders: still allowed to issue this one.
     expect(screen.queryByText(/Only Yusuke, Peter or the owner can issue a notice directly/)).toBeNull();
-    const box = screen.getByPlaceholderText("Describe the violation in detail…") as HTMLTextAreaElement;
-    expect(box.value).toBe(REQ.reason);
+    // yuejim, 2026-12-18: the report is shown beside the box, not put in it --
+    // with it in the box, pressing Issue sent the report out as the notice.
+    expect(screen.getByTestId("issue-report-text").textContent).toContain(REQ.reason);
+    const box = screen.getByPlaceholderText(/The notice to the employee/) as HTMLTextAreaElement;
+    expect(box.value).toBe("");
+    let btns = screen.getAllByRole("button", { name: "Issue Notice" });
+    fireEvent.change(box, { target: { value: `  ${REQ.reason}\n` } });
+    expect(screen.getByTestId("issue-is-report")).toBeTruthy();
+    btns = screen.getAllByRole("button", { name: "Issue Notice" });
+    expect((btns[btns.length - 1] as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(box, { target: { value: "NOTICE TO EXPLAIN\nTO: Wallen Galasinao" } });
-    const btns = screen.getAllByRole("button", { name: "Issue Notice" });
+    expect(screen.queryByTestId("issue-is-report")).toBeNull();
+    btns = screen.getAllByRole("button", { name: "Issue Notice" });
     fireEvent.click(btns[btns.length - 1]);  // the tab has the same name
     await waitFor(() => {
       const call = mockFetch.mock.calls.find((c) => String(c[0]).endsWith("/requests/r1/issue"));

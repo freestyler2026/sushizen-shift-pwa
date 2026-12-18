@@ -86,7 +86,19 @@ type NteRecord = {
   explanation_submitted_at: string | null;
   approved_by: string;
   created_at: string;
+  // ⑥–⑧ where the case is after the answer (list_ntes returns every column)
+  acknowledged_at?: string | null;
+  decision_status?: string | null;
+  decision_outcome?: string | null;
+  monitor_status?: string | null;
+  monitor_until?: string | null;
+  monitor_responsible?: string | null;
+  monitor_hr_responsible?: string | null;
 };
+
+/** In an improvement period, or its review is waiting for HR (yuejim, 2026-12-18). */
+const isImproving = (n: NteRecord) =>
+  n.monitor_status === "MONITORING" || n.monitor_status === "REVIEW_PROPOSED";
 
 type StaffRanking = {
   staff_name: string;
@@ -635,6 +647,8 @@ function NteCloseModal({
   onClose,
   onSubmitClose,
   onSubmitExplanation,
+  staffNames,
+  currentUser,
 }: {
   nte: NteRecord;
   outcomes: { key: string; label: string; hint: string; level?: string; note_required?: boolean; monitor?: string }[];
@@ -642,8 +656,10 @@ function NteCloseModal({
   onSubmitClose: (
     id: string, outcome: string, note: string,
     suspension?: { days: number; from: string },
-    improvement?: { days: number; responsible: string; targets: string },
+    improvement?: { days: number; responsible: string; hrResponsible: string; targets: string },
   ) => Promise<string | null>;
+  staffNames: string[];
+  currentUser: string;
   onSubmitExplanation: (id: string, explanation: string) => Promise<string | null>;
 }) {
   const [outcome, setOutcome] = useState("");
@@ -656,8 +672,14 @@ function NteCloseModal({
   // ⑦ the improvement period that follows a warning or suspension (2026-12-11)
   const [mDays, setMDays] = useState("7");
   const [mWho, setMWho] = useState("");
+  // yuejim, 2026-12-18: one person from HR and one from the store watch it.
+  const [mHr, setMHr] = useState(staffNames.includes(currentUser) ? currentUser : "");
   const [mTargets, setMTargets] = useState("");
+  // An accepted explanation is closed unless HR asks for a period; a verbal
+  // warning gets one unless HR says no.
   const [mSkip, setMSkip] = useState(false);
+  const pickOutcome = (key: string) => { setOutcome(key); setMSkip(key === "NO_ACTION"); };
+  const staffOptions = [{ value: "", label: "— Select —" }, ...staffNames.map((n) => ({ value: n, label: n }))];
 
   // Since 2026-12-11 closing is a decision: the server says which outcomes need
   // a note and who approves each (HR Manager up to a written warning, HQ above).
@@ -667,7 +689,7 @@ function NteCloseModal({
   const monitoring =
     chosen?.monitor === "required" || (chosen?.monitor === "optional" && !mSkip);
   const ready = !!outcome && (!noteRequired || !!note.trim()) && (!isSuspension || (!!susDays && !!susFrom))
-    && (!monitoring || (!!mDays && !!mWho.trim() && !!mTargets.trim()));
+    && (!monitoring || (!!mDays && !!mWho.trim() && !!mHr.trim() && !!mTargets.trim()));
 
   const days = nte.issued_date
     ? Math.max(0, Math.round(
@@ -736,7 +758,7 @@ function NteCloseModal({
               <button
                 key={o.key}
                 type="button"
-                onClick={() => setOutcome(o.key)}
+                onClick={() => pickOutcome(o.key)}
                 className={`rounded-xl border px-4 py-3 text-left transition-colors ${
                   outcome === o.key
                     ? "border-violet-500/50 bg-violet-500/15 text-violet-100"
@@ -770,20 +792,33 @@ function NteCloseModal({
             <p className={T_LABEL}>Improvement period</p>
             {chosen.monitor === "optional" && (
               <label className="flex items-center gap-2 text-xs text-zinc-300">
-                <input type="checkbox" checked={mSkip} onChange={(e) => setMSkip(e.target.checked)} />
-                No improvement period for this one
+                <input type="checkbox" checked={!mSkip} onChange={(e) => setMSkip(!e.target.checked)} />
+                Watch whether it improves — HR and the store check it for a set period
               </label>
             )}
             {monitoring && (
               <>
-                <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
+                <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2">
                   <input className={INPUT_CLASS} type="number" min={1} max={180} placeholder="Days"
                     value={mDays} onChange={(e) => setMDays(e.target.value)} />
-                  <input className={INPUT_CLASS} placeholder="Responsible manager *"
-                    value={mWho} onChange={(e) => setMWho(e.target.value)} />
+                  <span className={T_CAPTION}>days, from the day the decision is approved</span>
                 </div>
-                <textarea className={TEXTAREA_CLASS} rows={2} placeholder="Improvement targets *"
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <p className={`${T_CAPTION} mb-1`}>Store: who watches it and reviews it at the end *</p>
+                    <SelectDark value={mWho} onChange={setMWho} className={SELECT_CLASS} options={staffOptions} />
+                  </div>
+                  <div>
+                    <p className={`${T_CAPTION} mb-1`}>HR: who watches it with them *</p>
+                    <SelectDark value={mHr} onChange={setMHr} className={SELECT_CLASS} options={staffOptions} />
+                  </div>
+                </div>
+                <textarea className={TEXTAREA_CLASS} rows={2} placeholder="Improvement targets * — e.g. No sleeping on duty; on time every shift"
                   value={mTargets} onChange={(e) => setMTargets(e.target.value)} />
+                <p className={T_CAPTION}>
+                  Both are told on Discord when it starts, the day before it ends and on the day. They write what
+                  they see during the period (My NTE in the store app, or NTE Cases) and record how it went at the end.
+                </p>
               </>
             )}
           </div>
@@ -816,7 +851,7 @@ function NteCloseModal({
             onClick={() => void run(() => onSubmitClose(
               nte.id, outcome, note,
               isSuspension ? { days: Number(susDays), from: susFrom } : undefined,
-              monitoring ? { days: Number(mDays), responsible: mWho, targets: mTargets } : undefined,
+              monitoring ? { days: Number(mDays), responsible: mWho, hrResponsible: mHr, targets: mTargets } : undefined,
             ))}
           >
             {busy ? "Saving…" : "Save decision"}
@@ -1064,6 +1099,17 @@ export default function EmployeeCasesPage() {
 
   const reqDirty = Boolean(reqStaffName.trim() || reqReason.trim());
   const issueDirty = Boolean(issueStaffName.trim() || issueReason.trim());
+  // The same test the server makes: the report as filed, with or without its
+  // "(… — from Incident Report …)" line, is not a notice.
+  const issueIsReport = (() => {
+    if (!issueFor) return false;
+    const plain = (t: string) => t.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+    const n = plain(issueReason);
+    if (!n) return false;
+    const report = issueFor.reason || "";
+    const bare = report.replace(/\s*\([^()]*(?:Incident Report|reported from)[^()]*\)\s*$/i, "");
+    return n === plain(report) || n === plain(bare);
+  })();
 
   useEffect(() => {
     if (!reqDraftLoaded.current) return;
@@ -1082,11 +1128,13 @@ export default function EmployeeCasesPage() {
     else clearDraft(ISSUE_DRAFT_KEY);
   }, [issueDirty, issueStaffName, issueDate, issueApprovedBy, issueCaseType, issueReason, issueFor]);
 
-  /** Open Issue Notice for an approved request, its report already in the form. */
+  /** Open Issue Notice for an approved request. The report is shown beside the
+   *  box, not in it: with it in the box, pressing Issue sent the report out as
+   *  the notice (Wallen, 2026-12-14; yuejim, 2026-12-18). */
   const openIssueFor = useCallback((req: NteRequest) => {
     setIssueFor(req);
     setIssueStaffName(req.staff_name);
-    setIssueReason(req.reason || "");
+    setIssueReason("");
     setIssueDate(todayStr());
     setIssueIssuedBy(req.assigned_to || currentUser);
     setIssueApprovedBy(req.reviewed_by || "");
@@ -1113,7 +1161,12 @@ export default function EmployeeCasesPage() {
   const [historyNameFilter, setHistoryNameFilter] = useState("");
   // Defaults to ACTIVE: 21 notices sat open, the oldest 130 days, while the tab
   // opened on "All Status" and buried them among the closed ones.
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<"ALL" | "ACTIVE" | "RESOLVED">("ACTIVE");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<"ALL" | "ACTIVE" | "IMPROVING" | "RESOLVED">("ACTIVE");
+  const [reqFormOpen, setReqFormOpen] = useState(false);
+  // Correcting a notice before the employee has received it (yuejim, 2026-12-18).
+  const [editText, setEditText] = useState<{ id: string; staff: string; text: string } | null>(null);
+  const [editErr, setEditErr] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
 
   // Templates tab state
   const [templateModal, setTemplateModal] = useState<{
@@ -1508,7 +1561,7 @@ export default function EmployeeCasesPage() {
   const submitNteClose = async (
     nteId: string, outcome: string, note: string,
     suspension?: { days: number; from: string },
-    improvement?: { days: number; responsible: string; targets: string },
+    improvement?: { days: number; responsible: string; hrResponsible: string; targets: string },
   ): Promise<string | null> => {
     try {
       const res = await fetch(`/api/admin/nte/staff-records/${nteId}/decision`, {
@@ -1520,6 +1573,7 @@ export default function EmployeeCasesPage() {
           suspension_from: suspension?.from ?? "",
           monitor_days: improvement?.days ?? null,
           responsible: improvement?.responsible ?? "",
+          hr_responsible: improvement?.hrResponsible ?? "",
           targets: improvement?.targets ?? "",
         }),
       });
@@ -1619,7 +1673,10 @@ export default function EmployeeCasesPage() {
         ? n.staff_name.toLowerCase() === historyNameFilter.toLowerCase()
         : true;
       const statusMatch =
-        historyStatusFilter === "ALL" ? true : n.status === historyStatusFilter;
+        historyStatusFilter === "ALL" ? true
+        : historyStatusFilter === "IMPROVING" ? isImproving(n)
+        : historyStatusFilter === "RESOLVED" ? n.status === "RESOLVED" && !isImproving(n)
+        : n.status === historyStatusFilter;
       return nameMatch && statusMatch;
     })
     .sort((a, b) => b.issued_date.localeCompare(a.issued_date));
@@ -2705,10 +2762,20 @@ export default function EmployeeCasesPage() {
       {/* Tab 2: NTE Request                                                  */}
       {/* ════════════════════════════════════════════════════════════════════ */}
       {tab === "request" && (
-        <div className="space-y-5">
-          {/* Submit form */}
-          <div className={`${GLASS_CARD} space-y-4 p-5`}>
-            <p className={T_SECTION}>Submit NTE Request</p>
+        <div className="flex flex-col gap-5">
+          {/* Submit form. For the three who decide, what waits for them comes
+              first and the form folds away at the bottom (yuejim, 2026-12-18). */}
+          <div className={`${GLASS_CARD} space-y-4 p-5 ${canDecide ? "order-last" : ""}`} data-testid="request-form">
+            {canDecide ? (
+              <button type="button" className="flex w-full items-center justify-between text-left"
+                onClick={() => setReqFormOpen((v) => !v)} aria-expanded={reqFormOpen}>
+                <span className={T_SECTION}>Submit NTE Request</span>
+                <ChevronRight className={`h-4 w-4 text-zinc-400 transition-transform ${reqFormOpen ? "rotate-90" : ""}`} />
+              </button>
+            ) : (
+              <p className={T_SECTION}>Submit NTE Request</p>
+            )}
+            {(!canDecide || reqFormOpen || reqDirty) && (<>
             <p className={`${T_BODY}`}>
               Request HR to issue a Notice to Explain. HR will review and approve before issuance.
             </p>
@@ -2855,6 +2922,7 @@ export default function EmployeeCasesPage() {
                 {submittingReq ? "Submitting…" : "Submit Request"}
               </button>
             </div>
+            </>)}
           </div>
 
           {/* Drafts the attendance rules proposed. Kept apart from the requests a
@@ -3137,9 +3205,14 @@ export default function EmployeeCasesPage() {
                   {issueFor.reviewed_by ? `, decided by ${issueFor.reviewed_by}` : ""}.
                 </p>
                 <p className="mt-1 text-xs text-violet-200/80">
-                  The report&rsquo;s text is below. Rewrite it as the notice, or fill it from a template — the
-                  employee receives what is in the box. Issuing closes the request; nothing else needs to be issued.
+                  The report is for you, not the employee. Write the notice in the box below, or fill it from a
+                  template — the employee receives only what is in the box. Issuing closes the request; nothing
+                  else needs to be issued.
                 </p>
+                <div className="mt-2 rounded-lg border border-white/10 bg-black/20 px-3 py-2" data-testid="issue-report-text">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-300/80">The report</p>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-300">{issueFor.reason}</p>
+                </div>
               </div>
               {issueFor.image_url && (
                 <a href={issueFor.image_url} target="_blank" rel="noreferrer" className={`${SMALL_BUTTON} flex items-center gap-1 text-xs`}>
@@ -3290,10 +3363,17 @@ export default function EmployeeCasesPage() {
             <textarea
               value={issueReason}
               onChange={(e) => setIssueReason(e.target.value)}
-              placeholder="Describe the violation in detail…"
+              placeholder={issueFor
+                ? "The notice to the employee — e.g. NOTICE TO EXPLAIN, what happened, which rule, and by when to answer…"
+                : "Describe the violation in detail…"}
               rows={12}
               className={`${TEXTAREA_CLASS} min-h-[240px] resize-y`}
             />
+            {issueIsReport && (
+              <p className="mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300" data-testid="issue-is-report">
+                This is the report&rsquo;s text, not a notice. Write the notice to the employee, or fill it from a template.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-3">
@@ -3305,6 +3385,7 @@ export default function EmployeeCasesPage() {
                 (!canDecide && !issueFor) ||
                 !issueStaffName.trim() ||
                 !issueReason.trim() ||
+                issueIsReport ||
                 !issueApprovedBy.trim()
               }
               className={`${PRIMARY_BUTTON} flex items-center gap-2`}
@@ -3407,13 +3488,14 @@ export default function EmployeeCasesPage() {
                 value={historyStatusFilter}
                 onChange={(v) =>
                   setHistoryStatusFilter(
-                    v as "ALL" | "ACTIVE" | "RESOLVED"
+                    v as "ALL" | "ACTIVE" | "IMPROVING" | "RESOLVED"
                   )
                 }
                 className={SELECT_CLASS}
                 options={[
                   { value: "ALL", label: "All Status" },
-                  { value: "ACTIVE", label: "Active" },
+                  { value: "ACTIVE", label: "Active — waiting for the answer or the decision" },
+                  { value: "IMPROVING", label: "In improvement period" },
                   { value: "RESOLVED", label: "Resolved" },
                 ]}
               />
@@ -3483,6 +3565,23 @@ export default function EmployeeCasesPage() {
                       </td>
                       <td className={`${TABLE_CELL} px-4`}>
                         <NteStatusBadge status={nte.status} />
+                        {/* Where the case is now, not only open/closed (yuejim, 2026-12-18). */}
+                        {nte.decision_status === "PROPOSED" && (
+                          <span className="mt-1 block text-[11px] text-amber-300">Decision waiting for approval</span>
+                        )}
+                        {nte.monitor_status === "MONITORING" && (
+                          <span className="mt-1 block text-[11px] text-sky-300" data-testid="history-improving">
+                            Improvement period until {fmtDate(nte.monitor_until ?? null)}
+                            {(nte.monitor_responsible || nte.monitor_hr_responsible) && (
+                              <span className="block text-zinc-400">
+                                {[nte.monitor_responsible, nte.monitor_hr_responsible].filter(Boolean).join(" · ")}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        {nte.monitor_status === "REVIEW_PROPOSED" && (
+                          <span className="mt-1 block text-[11px] text-amber-300">Review waiting for HR approval</span>
+                        )}
                         {nte.suspension_triggered && (
                           <span className={`${BADGE_ERROR} ml-1.5`}>
                             Suspension
@@ -3491,17 +3590,34 @@ export default function EmployeeCasesPage() {
                       </td>
                       <td className={`${TABLE_CELL} px-4`}>
                         <div className="flex items-center gap-1.5">
-                          {nte.status === "ACTIVE" && (
+                          {/* Deciding the outcome is not the end: a warning (or an accepted
+                              answer, if HR wants) goes on to an improvement period. */}
+                          {nte.status === "ACTIVE" && nte.decision_status !== "PROPOSED" && (
                             <button
                               type="button"
                               onClick={() => setCloseTarget(nte)}
                               className={`${SMALL_BUTTON} flex items-center gap-1`}
                             >
                               <CheckCircle className="h-3.5 w-3.5" />
-                              Close
+                              Decide outcome
                             </button>
                           )}
-                          {nte.status === "RESOLVED" && (
+                          {nte.status === "ACTIVE" && !nte.acknowledged_at && !nte.explanation_submitted_at && (
+                            <button
+                              type="button"
+                              onClick={() => { setEditErr(""); setEditText({ id: nte.id, staff: nte.staff_name, text: nte.reason }); }}
+                              className={`${SMALL_BUTTON} flex items-center gap-1`}
+                              title="Not received yet, so the text can still be corrected"
+                            >
+                              Edit text
+                            </button>
+                          )}
+                          {isImproving(nte) && (
+                            <Link href="/admin/employee-cases/monitor" className={`${SMALL_BUTTON} flex items-center gap-1`}>
+                              Improvement period
+                            </Link>
+                          )}
+                          {nte.status === "RESOLVED" && !isImproving(nte) && (
                             <span className={T_CAPTION}>
                               {nte.resolved_at ? fmtDate(nte.resolved_at) : "—"}
                             </span>
@@ -5592,6 +5708,57 @@ export default function EmployeeCasesPage() {
         </div>
       )}
 
+      {editText && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className={`${GLASS_CARD} w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-3`}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-base font-semibold text-white">Edit the notice — {editText.staff}</p>
+                <p className={T_CAPTION}>
+                  {editText.staff} has not received it yet, so it can still be corrected. What it said before is kept.
+                </p>
+              </div>
+              <button className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10" onClick={() => setEditText(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea className={TEXTAREA_CLASS} rows={14} value={editText.text}
+              onChange={(e) => setEditText({ ...editText, text: e.target.value })} />
+            {editErr && (
+              <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">{editErr}</p>
+            )}
+            <div className="flex gap-2">
+              <button
+                className={PRIMARY_BUTTON}
+                disabled={editBusy || !editText.text.trim()}
+                onClick={async () => {
+                  setEditBusy(true); setEditErr("");
+                  try {
+                    const res = await fetch(`/api/admin/nte/staff-records/${editText.id}/text`, {
+                      method: "POST",
+                      headers: { ...authHeaders(), "Content-Type": "application/json" },
+                      body: JSON.stringify({ text: editText.text }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(d?.detail || `HTTP ${res.status}`);
+                    setSuccessMsg(`${editText.staff}'s notice now reads as corrected.`);
+                    setEditText(null);
+                    await loadData();
+                  } catch (e) {
+                    setEditErr(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setEditBusy(false);
+                  }
+                }}
+              >
+                {editBusy ? "Saving…" : "Save the notice"}
+              </button>
+              <button className={SECONDARY_BUTTON} onClick={() => setEditText(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {closeTarget && (
         <NteCloseModal
           nte={closeTarget}
@@ -5599,6 +5766,8 @@ export default function EmployeeCasesPage() {
           onClose={() => setCloseTarget(null)}
           onSubmitClose={submitNteClose}
           onSubmitExplanation={submitNteExplanation}
+          staffNames={staffList}
+          currentUser={currentUser}
         />
       )}
     </div>

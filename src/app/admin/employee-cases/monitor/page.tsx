@@ -103,6 +103,14 @@ type Case = {
     until: string | null;
     days: number | null;
     responsible: string;
+    /** yuejim, 2026-12-18: one from HR watches it with the store */
+    hr_responsible?: string;
+    from?: string | null;
+    attendance?: {
+      from: string; to: string; synced_through: string | null; worked: number;
+      late: { date: string; minutes: number }[]; absent: string[];
+    } | null;
+    notes?: { id: string; note: string; created_by: string; created_at: string }[];
     targets: string;
     round: number;
     review_result: string;
@@ -281,8 +289,11 @@ function NoticeDetail({
   // ⑦ improvement period set with the decision
   const [mDays, setMDays] = useState(String(defaultDays || 7));
   const [mWho, setMWho] = useState("");
+  const [mHr, setMHr] = useState(me || "");
   const [mTargets, setMTargets] = useState("");
+  // An accepted explanation is closed unless HR asks for a period (2026-12-18).
   const [mSkip, setMSkip] = useState(false);
+  const [pNote, setPNote] = useState("");
   // ⑧ the manager's review
   const [rResult, setRResult] = useState("");
   const [rNote, setRNote] = useState("");
@@ -294,9 +305,9 @@ function NoticeDetail({
     !!o &&
     (!o.note_required || !!detail.trim()) &&
     (o.key !== "SUSPENSION" || (!!days && !!from)) &&
-    (!monitoring || (!!mDays && !!mWho.trim() && !!mTargets.trim()));
-  const mayReview =
-    hr || (!!me && me.trim().toLowerCase() === (c.monitor?.responsible || "").trim().toLowerCase());
+    (!monitoring || (!!mDays && !!mWho.trim() && !!mHr.trim() && !!mTargets.trim()));
+  const mine = (n?: string) => !!me && !!n && me.trim().toLowerCase() === n.trim().toLowerCase();
+  const mayReview = hr || mine(c.monitor?.responsible) || mine(c.monitor?.hr_responsible);
 
   const loadRecord = async () => {
     const auth = getAuth();
@@ -396,7 +407,7 @@ function NoticeDetail({
           <div className="grid gap-2 sm:grid-cols-2">
             <SelectDark
               value={outcome}
-              onChange={setOutcome}
+              onChange={(v) => { setOutcome(v); setMSkip(v === "NO_ACTION"); }}
               options={[
                 { value: "", label: "Choose the outcome…" },
                 ...outcomes.map((x) => ({ value: x.key, label: `${x.label} — ${LEVEL_LABEL[x.level] || x.level}` })),
@@ -428,8 +439,8 @@ function NoticeDetail({
               <p className={T_LABEL}>⑦ Improvement period</p>
               {o.monitor === "optional" && (
                 <label className="flex items-center gap-2 text-xs text-zinc-300">
-                  <input type="checkbox" checked={mSkip} onChange={(e) => setMSkip(e.target.checked)} />
-                  No improvement period for this one
+                  <input type="checkbox" checked={!mSkip} onChange={(e) => setMSkip(!e.target.checked)} />
+                  Watch whether it improves — HR and the store check it for a set period
                 </label>
               )}
               {monitoring && (
@@ -444,11 +455,22 @@ function NoticeDetail({
                       value={mDays}
                       onChange={(e) => setMDays(e.target.value)}
                     />
+                    <span className={`${T_CAPTION} self-center`}>days, from the day the decision is approved</span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <input
                       className={INPUT_CLASS}
-                      placeholder="Responsible manager (who reviews it at the end)"
+                      list="nte-staff-names"
+                      placeholder="Store: who watches it and reviews it at the end"
                       value={mWho}
                       onChange={(e) => setMWho(e.target.value)}
+                    />
+                    <input
+                      className={INPUT_CLASS}
+                      list="nte-staff-names"
+                      placeholder="HR: who watches it with them"
+                      value={mHr}
+                      onChange={(e) => setMHr(e.target.value)}
                     />
                   </div>
                   <textarea
@@ -477,6 +499,7 @@ function NoticeDetail({
                   suspension_from: from,
                   monitor_days: monitoring ? Number(mDays) : null,
                   responsible: monitoring ? mWho : "",
+                  hr_responsible: monitoring ? mHr : "",
                   targets: monitoring ? mTargets : "",
                 },
                 `${c.staff_name}: decision saved.`
@@ -532,10 +555,66 @@ function NoticeDetail({
         <div className="space-y-2 rounded-xl border border-sky-500/30 bg-sky-950/10 p-3">
           <p className="text-sm text-white">
             <span className="font-semibold">{c.decision?.label}</span> · ⑦ improvement period
-            {c.monitor.round > 1 ? ` (round ${c.monitor.round})` : ""} until {fmt(c.monitor.until)} ·
-            responsible: {c.monitor.responsible || "—"}
+            {c.monitor.round > 1 ? ` (round ${c.monitor.round})` : ""}
+            {c.monitor.from ? ` from ${fmt(c.monitor.from)}` : ""} until {fmt(c.monitor.until)}
+          </p>
+          <p className={T_CAPTION}>
+            Watching: store — {c.monitor.responsible || "—"} · HR — {c.monitor.hr_responsible || "not named"}
           </p>
           <p className={`${T_CAPTION} whitespace-pre-wrap`}>Targets: {c.monitor.targets || "—"}</p>
+          {/* What the attendance shows inside the period (payroll attendance, synced every few days). */}
+          {c.monitor.attendance && (
+            <div className="rounded-lg border border-white/10 bg-black/20 p-2 text-xs text-zinc-300" data-testid="period-attendance">
+              <p>
+                Attendance {fmt(c.monitor.attendance.from)} – {fmt(c.monitor.attendance.to)}:{" "}
+                {c.monitor.attendance.worked} day(s) worked ·{" "}
+                <span className={c.monitor.attendance.late.length ? "text-amber-300" : ""}>
+                  late {c.monitor.attendance.late.length}×
+                  {c.monitor.attendance.late.length
+                    ? ` (${c.monitor.attendance.late.map((l) => `${fmt(l.date)} ${l.minutes}m`).join(", ")})`
+                    : ""}
+                </span>{" "}
+                ·{" "}
+                <span className={c.monitor.attendance.absent.length ? "text-red-300" : ""}>
+                  unexcused absence {c.monitor.attendance.absent.length}
+                  {c.monitor.attendance.absent.length ? ` (${c.monitor.attendance.absent.map(fmt).join(", ")})` : ""}
+                </span>
+              </p>
+              {c.monitor.attendance.synced_through && (
+                <p className="mt-0.5 text-[11px] text-zinc-500">Attendance synced through {fmt(c.monitor.attendance.synced_through)}.</p>
+              )}
+            </div>
+          )}
+          {/* What HR and the store saw during the period. */}
+          <div className="space-y-1">
+            <p className={T_LABEL}>Notes during the period</p>
+            {(c.monitor.notes || []).length === 0 && <p className={T_CAPTION}>Nothing written yet.</p>}
+            {(c.monitor.notes || []).map((n) => (
+              <p key={n.id} className="text-xs text-zinc-300">
+                <span className="text-zinc-500">{fmt(n.created_at)} · {n.created_by}:</span> {n.note}
+              </p>
+            ))}
+            {mayReview && c.stage === "improve" && (
+              <div className="flex gap-2">
+                <input
+                  className={`${INPUT_CLASS} min-w-0 flex-1 text-xs`}
+                  placeholder="What you saw — e.g. on time all week; asleep again on 12/20"
+                  value={pNote}
+                  onChange={(e) => setPNote(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className={`${SMALL_BUTTON} text-xs`}
+                  disabled={!!busy || !pNote.trim()}
+                  onClick={async () => {
+                    if (await post(`${base}/followups`, { note: pNote }, `${c.staff_name}: note saved.`)) setPNote("");
+                  }}
+                >
+                  Add note
+                </button>
+              </div>
+            )}
+          </div>
           {c.monitor.returned_note && c.stage === "improve" && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2 text-xs text-amber-200">
               Review sent back: {c.monitor.returned_note}
@@ -670,6 +749,7 @@ export default function NteMonitorPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [city, setCity] = useState<"manila" | "dubai" | "all">("manila");
+  const [staffNames, setStaffNames] = useState<string[]>([]);
   const [data, setData] = useState<Monitor | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const [loading, setLoading] = useState(true);
@@ -723,6 +803,11 @@ export default function NteMonitorPage() {
       if (!m.ok) throw new Error(`Could not load the cases (${m.status})`);
       setData((await m.json()) as Monitor);
       if (c.ok) setConfig((await c.json()) as Config);
+      // Names to pick who watches an improvement period (the server checks the roster).
+      fetch(`/api/admin/staff_master/names?city=${city === "all" ? "manila" : city}&limit=300`, { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (Array.isArray(d?.names)) setStaffNames([...d.names].sort()); })
+        .catch(() => {});
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -803,6 +888,9 @@ export default function NteMonitorPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6">
+      <datalist id="nte-staff-names">
+        {staffNames.map((n) => <option key={n} value={n} />)}
+      </datalist>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className={T_PAGE_TITLE}>{all || !data ? "NTE Cases" : "My NTE Reports"}</h2>
