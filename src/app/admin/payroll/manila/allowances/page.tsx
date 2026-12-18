@@ -271,6 +271,11 @@ export default function ManilaAllowancesPage() {
   const welcomeNote = (reasons?: string | null) =>
     (reasons || "").split("; ").find(r => r.includes("first 14 days")) || "";
 
+  // A day the company cut short (12-15, Christmas party) is paid as a full day
+  // even under six hours (owner, 2026-12-18); the engine names it in the reasons.
+  const companyDayNote = (reasons?: string | null) =>
+    (reasons || "").split("; ").filter(r => r.includes("shortened by the company")).join("; ");
+
   // The footer states the rules, so it has to say which set the shown month ran under.
   const monthIsV2 = items.length > 0 && items.every(isV2);
   const paCount = items.filter(it => it.pa_eligible).length;
@@ -507,6 +512,9 @@ export default function ManilaAllowancesPage() {
                                 {isV2(it) && (it.cutoff1_short_days ?? 0) > 0 && (
                                   <span className="text-amber-400/80"> · {it.cutoff1_short_days} dropped, under 6h</span>
                                 )}
+                                {isV2(it) && companyDayNote(it.cutoff1_disqualify_reasons) && (
+                                  <span className="block text-[10px] text-emerald-400/80" data-testid="company-day-note">{companyDayNote(it.cutoff1_disqualify_reasons)}</span>
+                                )}
                                 {(unsynced?.cutoff1.by_staff?.[it.staff_name] ?? 0) > 0 && (
                                   <span className="text-amber-300"> · {unsynced?.cutoff1.by_staff[it.staff_name]} more not in the DTR yet</span>
                                 )}
@@ -548,6 +556,9 @@ export default function ManilaAllowancesPage() {
                                 {isV2(it) ? "Days paid" : "Working days"}: <span className="text-zinc-200">{it.cutoff2_working_days}</span>
                                 {isV2(it) && (it.cutoff2_short_days ?? 0) > 0 && (
                                   <span className="text-amber-400/80"> · {it.cutoff2_short_days} dropped, under 6h</span>
+                                )}
+                                {isV2(it) && companyDayNote(it.cutoff2_disqualify_reasons) && (
+                                  <span className="block text-[10px] text-emerald-400/80" data-testid="company-day-note">{companyDayNote(it.cutoff2_disqualify_reasons)}</span>
                                 )}
                                 {(unsynced?.cutoff2.by_staff?.[it.staff_name] ?? 0) > 0 && (
                                   <span className="text-amber-300"> · {unsynced?.cutoff2.by_staff[it.staff_name]} more not in the DTR yet</span>
@@ -624,7 +635,7 @@ export default function ManilaAllowancesPage() {
       {monthIsV2 ? (
         <p className="text-xs text-zinc-600">
           Meal allowance: ₱50 for every day worked. A shift under 6 hours (punch span minus the scheduled break) does not
-          count as a day; 15 minutes short or less still counts. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from 2026-12-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
+          count as a day; 15 minutes short or less still counts, and a day the company shortened (2026-12-15, Christmas party) counts in full. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from 2026-12-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
           <br />
           Perfect attendance ₱500, lost by: any absence without pay, being late twice or more, more than 30 minutes
           late in total, an unapproved shift change, or no advance notice of tardiness — the last must be flagged
