@@ -1588,6 +1588,15 @@ export default function ProductScoringTab({
             ))}
           </div>
 
+          {/* Manila is graded more strictly than Dubai (owner, 2026-12-19). */}
+          {cityFilter !== "dubai" && (
+            <p className={SUBTEXT}>
+              Manila, photos scored from 20 Dec 2026: A from 76, B from 63. If Shape/Presentation, Completion or
+              Arrangement/Overall is 6.0 or lower, the grade is C at best, whatever the total. Earlier photos keep the
+              grade they had.
+            </p>
+          )}
+
           {Object.keys(gradeDistByStore).length === 0 ? (
             <div className={`${GLASS_CARD} p-8 text-center`}>
               <p className={BODY_TEXT}>No score data for this period.</p>
