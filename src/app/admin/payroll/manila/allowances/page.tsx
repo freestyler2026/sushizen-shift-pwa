@@ -21,6 +21,9 @@ interface UnsyncedCutoff {
   in_paid_period?: string[];
 }
 type Unsynced = { cutoff1: UnsyncedCutoff; cutoff2: UnsyncedCutoff } | null;
+// The DTR was edited or synced after the list was computed (2026-12-19): the
+// figures below are the old ones until somebody presses Compute.
+type Outdated = { staff_name: string; why: "dtr_changed" | "not_listed" };
 
 type RequestDetail = { work_date: string; request_type: string; why: "rejected" | "late_filed"; days_before: number | null };
 
@@ -124,17 +127,19 @@ export default function ManilaAllowancesPage() {
   const [patchingStaff, setPatchingStaff] = useState<string | null>(null);
   const [unsynced, setUnsynced] = useState<Unsynced>(null);
   const [syncing, setSyncing] = useState(false);
+  const [outdated, setOutdated] = useState<Outdated[]>([]);
 
   const load = useCallback(async (m: string) => {
     setLoading(true); setError("");
     try {
-      const res = await apiGet<{ items: AllowanceItem[]; cutoff1: { start: string; end: string }; cutoff2: { start: string; end: string }; unsynced?: Unsynced }>(
+      const res = await apiGet<{ items: AllowanceItem[]; cutoff1: { start: string; end: string }; cutoff2: { start: string; end: string }; unsynced?: Unsynced; outdated?: Outdated[] }>(
         `${API}/allowances?month=${m}`
       );
       setItems(res.items || []);
       setCutoff1(res.cutoff1 || null);
       setCutoff2(res.cutoff2 || null);
       setUnsynced(res.unsynced ?? null);
+      setOutdated(res.outdated ?? []);
     } catch (e: any) {
       if (!String(e).includes("404")) setError(e?.message || String(e));
       setItems([]);
@@ -231,9 +236,8 @@ export default function ManilaAllowancesPage() {
         `${API}/allowances/${encodeURIComponent(staffName)}/flags?month=${month}`,
         { [field]: value }
       );
-      setItems(prev => prev.map(it =>
-        it.staff_name === staffName ? { ...it, [field]: value } : it
-      ));
+      // The server recomputes the person, so the ₱500 and the total move too.
+      await load(month);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setPatchingStaff(null); }
   }
@@ -341,6 +345,24 @@ export default function ManilaAllowancesPage() {
             className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-900 transition hover:bg-amber-400 disabled:opacity-50"
           >
             {syncing ? "Syncing…" : "Sync these days and recompute"}
+          </button>
+        </div>
+      )}
+
+      {outdated.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="allowance-outdated">
+          <p className="font-medium">
+            The DTR changed after this list was computed. {outdated.length} {outdated.length === 1 ? "person is" : "people are"} out of date below.
+          </p>
+          <p className="text-xs text-red-200/90">
+            {outdated.map(o => (o.why === "not_listed" ? `${o.staff_name} (not on the list yet)` : o.staff_name)).join(", ")}
+          </p>
+          <button
+            onClick={() => void compute(true)}
+            disabled={computing || syncing || loading}
+            className="rounded-lg bg-red-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-400 disabled:opacity-50"
+          >
+            {computing ? "Computing…" : "Recompute now"}
           </button>
         </div>
       )}
@@ -635,7 +657,7 @@ export default function ManilaAllowancesPage() {
       {monthIsV2 ? (
         <p className="text-xs text-zinc-600">
           Meal allowance: ₱50 for every day worked. A shift under 6 hours (punch span minus the scheduled break) does not
-          count as a day; 15 minutes short or less still counts, and a day the company shortened (2026-12-15, Christmas party) counts in full. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from the December 20 payout, work from 2026-11-16) are not paid: the ₱2,000 transport support takes their place. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
+          count as a day; 15 minutes short or less still counts, and a day the company shortened (2026-12-15, Christmas party) counts in full. Back Office staff hired after the policy change do not receive it. A new hire&apos;s first 14 days (from the December 20 payout, work from 2026-11-16) are not paid, whether or not they go on to earn it: those days belong to the new-hire ₱2,000 (Welcome Allowance), not a transport service. A ₱1,000 transport support return that payroll chose in HR Onboarding comes off the total. Nothing else removes it.
           <br />
           Perfect attendance ₱500, lost by: any absence without pay, being late twice or more, more than 30 minutes
           late in total, an unapproved shift change, or no advance notice of tardiness — the last must be flagged
